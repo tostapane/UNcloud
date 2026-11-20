@@ -3,6 +3,9 @@
 Usage: uv run python scripts/check_slice.py data/slice
 """
 
+import os
+os.environ["OMP_NUM_THREADS"] = "1"
+
 import sys
 import time
 from pathlib import Path
@@ -13,6 +16,22 @@ from s2cloudless import S2PixelCloudDetector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import config  # noqa: E402
+from build_index import BATCH, inventory, read as read_checked, validate_grid
+
+
+def matched_files(root):
+    scenes, missing = inventory(root)
+    if missing:
+        examples = ", ".join(f"{r['id']} (missing {r['missing_modalities']})" for r in missing[:5])
+        raise ValueError(f"slice contains {len(missing)} incomplete triplets: {examples}. "
+                         "Use prepare_slice.py on complete raw data.")
+    items = [item for entries in scenes.values() for item in entries]
+    if not items:
+        raise ValueError("slice contains no complete triplets")
+    for sid, *paths in items:
+        profiles = [read_checked(root / p, bands)[2] for p, bands in zip(paths, (2, 13, 13))]
+        validate_grid(profiles, sid)
+    return tuple([root / item[i] for item in items] for i in (1, 2, 3))
 
 
 def read(path):
@@ -64,7 +83,7 @@ def check_optical(files, label):
     print(f"  zero count per band:     {', '.join(nz) or 'none'}")
 
 
-def check_s2cloudless(files, batch=16):
+def check_s2cloudless(files, batch=BATCH):
     print(f"\n== s2cloudless on cloudy ({len(files)} patches)")
     det = S2PixelCloudDetector(**config.S2CLOUDLESS)
     cov, quant_err = [], 0.0
@@ -72,14 +91,15 @@ def check_s2cloudless(files, batch=16):
     for i in range(0, len(files), batch):
         x = np.stack([read(p) for p in files[i:i + batch]]).astype(np.float32)
         x = np.clip(x, *config.S2_CLIP) / config.S2_CLIP[1]
-        prob = det.get_cloud_probability_maps(np.moveaxis(x, 1, -1))  # N, H, W
+        prob = det.get_cloud_probability_maps(np.moveaxis(x, 1, -1), num_threads=1)
+        prob[x.max((1, 2, 3)) == 0] = 1.0
         mask = det.get_mask_from_prob(prob)
         cov += list(mask.reshape(len(mask), -1).mean(1))
         quant_err = max(quant_err, np.abs(np.round(prob * 255) / 255 - prob).max())
     dt = (time.perf_counter() - t0) / len(files)
     cov = np.array(cov)
     hist, _ = np.histogram(cov, bins=5, range=(0, 1))
-    print(f"  time per patch: {dt * 1000:.0f} ms (incl. read)  -> full dataset ~{dt * 122218 / 3600:.1f} h")
+    print(f"  single-thread wall time: {dt * 1000:.0f} ms/patch (cloudy read + detection only)")
     print(f"  coverage mean={cov.mean():.2f}  bins 0-20/20-40/40-60/60-80/80-100%: {hist.tolist()}")
     print(f"  8-bit storage max error: {quant_err:.4f}")
 
@@ -94,9 +114,7 @@ def check_speed(files, label, n=50):
 
 def main(root):
     root = Path(root).expanduser()
-    s1 = sorted(root.glob("*_s1/*/*.tif"))
-    s2 = sorted(root.glob("*_s2/*/*.tif"))
-    s2c = sorted(root.glob("*_s2_cloudy/*/*.tif"))
+    s1, s2, s2c = matched_files(root)
     print(f"found: radar={len(s1)} clear={len(s2)} cloudy={len(s2c)}")
 
     check_radar(s1)

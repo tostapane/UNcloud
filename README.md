@@ -34,6 +34,20 @@ uv run python scripts/build_index.py --root <raw> --out <derived> --workers 32  
 uv run pytest                                         # tests on fake data, no download needed
 ```
 
+- A full run needs all four seasons extracted (`.done` markers from `download.sh`) and exactly the 175 official scenes (`scripts/scenes.json`). Patches missing a modality are left out and listed in `missing_triplets.csv`. The summary warns if the test count differs from the paper's 7,893.
+- Re-running skips finished scenes. If you change the s2cloudless settings, delete `<derived>` first.
+- `--allow-partial` accepts a subset (slices, tests).
+- Watch the first few minutes for speed and `htop` for memory (about 0.5 GB per worker).
+
+A matched real slice for local checks (the original `data/slice` is unpaired):
+
+```bash
+uv run python scripts/prepare_slice.py --root <raw> --out data/matched-slice --samples 64 --scenes 4
+uv run python scripts/check_slice.py data/matched-slice
+```
+
+Keep the raw data and `<derived>` on the cloud volume, and download/extract one archive at a time (`download.sh` does this).
+
 ```python
 from dataset import SEN12MSCR
 train = SEN12MSCR("<derived>/index.csv", root="<raw>", split="train", augment=True)

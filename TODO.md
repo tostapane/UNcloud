@@ -57,7 +57,7 @@
 - [ ] Use the count to set the drop threshold, and add a validity input channel only if invalid input pixels are widespread
 
 ### Cloud masks
-- [x] Code to run s2cloudless once on every cloudy image, store the probability as an 8-bit file per sample (`scripts/build_index.py`, about 23 core-hours: use 16–32 cores)
+- [x] Code to run s2cloudless once on every cloudy image, store the probability as an 8-bit file per sample (`scripts/build_index.py`)
 - [ ] Run `build_index.py` on the full data
 - [x] Compute a coverage fraction per sample with the official settings (threshold 0.4, averaging 4, dilation 2)
 - [ ] No shadow mask: document shadows as a limit of the faithful output
@@ -66,6 +66,7 @@
 - [ ] Use the official loader's region lists: 10 validation scenes, 10 test scenes
 - [x] Match folder names exactly (not by substring)
 - [x] Check that no test folder ends up in training (tested on fake data)
+- [x] Enforce the 175 official scenes (`scripts/scenes.json`); report missing triplets; warn if the test count is not 7,893
 - [ ] On the full data: 155 / 10 / 10 scenes, test count against the paper's 7,893
 
 ### Augmentation
@@ -73,7 +74,8 @@
 
 ### Storage
 - [ ] Download the archives onto the cloud volume, extract, delete each archive afterwards
-- [x] Train from the TIFFs (about 11 ms per sample read, no conversion needed)
+- [x] Loader reads TIFFs directly; full-volume read throughput still needs measurement
+- [ ] Create a matched real slice from the full download and run the slice checker and indexer (the original local slice is unpaired)
 - [ ] Copy the data to the GPU pod's local NVMe before training
 
 ### Evaluation

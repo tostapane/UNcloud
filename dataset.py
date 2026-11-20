@@ -20,8 +20,10 @@ def read(path):
 
 
 def scale_s1(x):
-    x = (np.clip(x, S1_LO, S1_HI) - S1_LO) / (S1_HI - S1_LO)  # clip maps +-inf to the range ends
-    return np.nan_to_num(x, nan=0.0)
+    bad = ~np.isfinite(x)
+    x = (np.clip(x, S1_LO, S1_HI) - S1_LO) / (S1_HI - S1_LO)
+    x[bad] = 0.0  # NaN and +-inf become 0, not the range ends
+    return x
 
 
 def scale_s2(x):

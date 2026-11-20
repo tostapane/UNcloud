@@ -19,8 +19,9 @@ Code: `scripts/build_index.py` (run once), `dataset.py` (loader), `tests/test_pi
 All under one output folder (`--out`):
 
 - `masks/<scene>/<radar file name>`: s2cloudless cloud probability of the cloudy image, uint8 (0–255), one per sample.
-- `index/<scene>.csv`: one per finished scene, so an interrupted run resumes.
+- `index/<scene>.csv`: one per finished scene, written last, so an interrupted run resumes.
 - `index.csv`: all scenes merged.
+- `missing_triplets.csv`: patches missing a modality, left out of the index.
 
 ## Index row
 
@@ -71,13 +72,14 @@ The radar ranges are the ones used by DSen2-CR and GLF-CR. The official loader's
 
 ## Split
 
-The official scene lists, matched by exact folder name: 155 training scenes, 10 validation, 10 test (lists in `config.py`).
+The official scene lists, matched by exact folder name: 155 training scenes, 10 validation, 10 test (lists in `scripts/scenes.json`, loaded by `config.py`).
 
 - Training is every scene in neither list. It equals the 155-scene list in the official loader (`SEN12MSCR` class in `data/dataLoader.py` of the UnCRtainTS repository).
 - Exact matching is deliberate. The official loader filters by substring, so its training entry `s1_1` also matches `s1_106`, `s1_123` and `s1_140`, which puts 6 test scenes and 3 validation scenes into training. We do not reproduce that.
 - DSen2-CR's published split uses exactly the same 10 test scenes (with no leak), so its benchmark numbers are on our test scenes. It was made on an earlier version of the dataset, so patch counts differ slightly.
-- Check: the SEN12MS-CR paper gives 7,893 test patches. `build_index.py` prints our count next to it.
-- A patch missing any of its three files is left out of the index.
+- Full runs require exactly the 175 scenes in `scripts/scenes.json`. Patches missing a modality are left out and listed in `missing_triplets.csv`.
+- Check: the SEN12MS-CR paper gives 7,893 test patches; the summary warns if ours differs.
+- The original local slice is unpaired (radar/clear scene 1, cloudy scene 15). `prepare_slice.py` makes a matched one from the full download.
 
 ## Model interface
 
