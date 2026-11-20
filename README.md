@@ -2,6 +2,7 @@
 
 Cloud removal on SEN12MS-CR: a U-Net that takes a cloudy Sentinel-2 image plus Sentinel-1 radar and predicts the clear image.
 
+- `overview.md`: plain-language explanation of the data, s2cloudless, model size and losses
 - `data.md`: data model (files, scaling, validity, split)
 - `TODO.md`: architecture and data decisions
 - `config.py`: shared constants
