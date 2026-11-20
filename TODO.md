@@ -41,37 +41,39 @@
 ### Dataset and channels
 - [ ] SEN12MS-CR, full training split
 - [ ] Keep all channels: radar VV and VH; optical in the order B1, B2, B3, B4, B5, B6, B7, B8, B8A, B9, B10, B11, B12
-- [ ] Confirm on the slice that the radar order is VV then VH (the second channel should look darker on average)
+- [x] Confirm on the slice that the radar order is VV then VH (VH is about 6 dB darker)
 
 ### Normalisation
 - [ ] Radar: clip VV to [−25, 0] and VH to [−32.5, 0], rescale each to [0, 1]
 - [ ] Optical: clip to [0, 10000], divide by 10000
 
 ### Invalid pixels
-- [ ] Fill invalid values with 0 after scaling (network input only)
-- [ ] Compute validity in the loader: an optical pixel is invalid if all 13 bands are exactly 0 (provisional), a radar pixel if it was NaN or infinite before filling
-- [ ] On the slice, count optical pixels with all bands 0 and with any band 0, then fix the optical validity rule
-- [ ] Record the invalid fraction per sample (radar, cloudy, clear) during the s2cloudless pass
-- [ ] Drop from training any sample whose clear target is blank or mostly invalid
+- [x] Fill invalid values with 0 after scaling (network input only)
+- [x] Compute validity in the loader: an optical pixel is invalid if all 13 bands are exactly 0 (provisional), a radar pixel if it was NaN or infinite before filling
+- [ ] Count optical pixels with all bands 0 and with any band 0 (slice has none; use the `build_index` summary), then fix the optical validity rule
+- [x] Record the invalid fraction per sample (radar, cloudy, clear) during the s2cloudless pass
+- [x] Drop from training any sample whose clear target is blank or mostly invalid (`MAX_INVALID_TARGET`, provisional 0.5)
 - [ ] Count invalid pixels on the slice, then on the full dataset: NaN and infinite values, radar pixels at or below the clip minimum, optical pixels with all bands 0, fully blank patches, and how concentrated they are
 - [ ] Use the count to set the drop threshold, and add a validity input channel only if invalid input pixels are widespread
 
 ### Cloud masks
-- [ ] Run s2cloudless once on every cloudy image, store the probability as an 8-bit file per sample
-- [ ] Compute a coverage fraction per sample with the official settings (threshold 0.4, averaging 4, dilation 2)
+- [x] Code to run s2cloudless once on every cloudy image, store the probability as an 8-bit file per sample (`scripts/build_index.py`, about 23 core-hours: use 16–32 cores)
+- [ ] Run `build_index.py` on the full data
+- [x] Compute a coverage fraction per sample with the official settings (threshold 0.4, averaging 4, dilation 2)
 - [ ] No shadow mask: document shadows as a limit of the faithful output
 
 ### Split
 - [ ] Use the official loader's region lists: 10 validation scenes, 10 test scenes
-- [ ] Match folder names exactly (not by substring)
-- [ ] Check that no test folder ends up in training
+- [x] Match folder names exactly (not by substring)
+- [x] Check that no test folder ends up in training (tested on fake data)
+- [ ] On the full data: 155 / 10 / 10 scenes, test count against the paper's 7,893
 
 ### Augmentation
-- [ ] Flips and 90° rotations only, applied identically to radar, optical, target and mask
+- [x] Flips and 90° rotations only, applied identically to radar, optical, target and mask
 
 ### Storage
 - [ ] Download the archives onto the cloud volume, extract, delete each archive afterwards
-- [ ] Train from the TIFFs if the loader timing allows, otherwise convert once
+- [x] Train from the TIFFs (about 11 ms per sample read, no conversion needed)
 - [ ] Copy the data to the GPU pod's local NVMe before training
 
 ### Evaluation

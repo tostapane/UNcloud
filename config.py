@@ -18,6 +18,10 @@ S1_CLIP = [(-25.0, 0.0), (-32.5, 0.0)]  # clip, then rescale each to [0, 1]
 IN_CHANNELS = 15
 OUT_CHANNELS = 13
 
+# Training drops samples whose clear target has more invalid pixels than this.
+# Provisional ("mostly invalid"); confirm from the build_index summary.
+MAX_INVALID_TARGET = 0.5
+
 # s2cloudless settings, same as the official loader.
 S2CLOUDLESS = dict(threshold=0.4, average_over=4, dilation_size=2, all_bands=True)
 

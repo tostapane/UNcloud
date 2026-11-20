@@ -1,45 +1,57 @@
 # Data model
 
 What the data part produces and what every other part of the project can rely on.
-This was fixed before any data was downloaded. The items under "Left for the slice" are confirmed on the first few hundred samples.
+Code: `scripts/build_index.py` (run once), `dataset.py` (loader), `tests/test_pipeline.py` (`uv run pytest`).
 
 ## Raw files (as downloaded)
 
 - Dataset: SEN12MS-CR, 122,218 samples, each a triplet of radar, cloudy optical and clear optical, all 256×256.
-- Layout: `ROIs1158_spring_s1/s1_106/…tif`, with `s2` and `s2_cloudy` in place of `s1` for the other two files.
+- Layout: `ROIs1158_spring_s1/s1_106/ROIs1158_spring_s1_106_p30.tif`; partners are `ROIs1158_spring_s2/s2_106/ROIs1158_spring_s2_106_p30.tif` and `ROIs1158_spring_s2_cloudy/s2_cloudy_106/ROIs1158_spring_s2_cloudy_106_p30.tif`.
 - Seasons: `ROIs1158_spring`, `ROIs1868_summer`, `ROIs1970_fall`, `ROIs2017_winter`.
-- Radar file: 2 bands in dB, order VV, VH.
-- Optical files: 13 bands of raw values, order B1, B2, B3, B4, B5, B6, B7, B8, B8A, B9, B10, B11, B12.
+- Radar file: 2 bands, float32, dB, order VV, VH (confirmed on the slice: VH is about 6 dB darker).
+- Optical files: 13 bands, uint16, top-of-atmosphere reflectance × 10000, order B1, B2, B3, B4, B5, B6, B7, B8, B8A, B9, B10, B11, B12. Cloudy images exceed 10000 on bright clouds.
+- Uncompressed GeoTIFFs, each scene in its own UTM zone, the three files of a patch on the same grid.
+- Neighbouring patches overlap by 50% (128 px stride). Patch numbers have gaps (patches removed by the authors).
+- The clear images are cloud-free mosaics checked by hand; we treat them as cloud-free (s2cloudless found 0% on all 126 slice targets).
 
 ## Files we create
 
-- Cloud probability: one 8-bit 256×256 file per sample, from s2cloudless on the cloudy image.
-- Index: one row per sample (below).
+All under one output folder (`--out`):
+
+- `masks/<scene>/<radar file name>`: s2cloudless cloud probability of the cloudy image, uint8 (0–255), one per sample.
+- `index/<scene>.csv`: one per finished scene, so an interrupted run resumes.
+- `index.csv`: all scenes merged.
 
 ## Index row
 
 | Column | Meaning |
 |---|---|
-| ID | Season, scene number, patch number |
-| Split | train, val or test |
-| Paths | Radar, cloudy, clear, cloud probability |
-| Coverage | Fraction of cloudy pixels |
-| Invalid fractions | One each for radar, cloudy, clear |
-| Keep | False for training samples with a blank or mostly invalid clear image |
+| `id` | Season, scene number, patch number, e.g. `ROIs1158_spring_106_p30` |
+| `split` | train, val or test |
+| `s1`, `s2`, `s2_cloudy` | Paths relative to the raw folder |
+| `mask` | Path relative to the folder of `index.csv` |
+| `coverage` | Fraction of cloudy pixels |
+| `invalid_s1` | Fraction of radar pixels that are NaN or infinite in any band |
+| `invalid_s2`, `invalid_s2_cloudy` | Fraction of optical pixels with all 13 bands 0 |
+| `anyzero_s2`, `anyzero_s2_cloudy` | Fraction of optical pixels with any band 0 (to decide the validity rule) |
 
-Coverage uses the s2cloudless settings of the official loader: threshold 0.4, averaging 4, dilation 2, all bands.
+Coverage uses the s2cloudless settings of the official loader: threshold 0.4, averaging 4, dilation 2, all bands. A fully blank cloudy image gets probability 1, as in the official loader.
 
 ## Sample (what the loader returns)
 
+`SEN12MSCR(index_csv, root, split, augment=False)`
+
 | Field | Shape | Type | Range |
 |---|---|---|---|
-| Cloudy optical | 13 × 256 × 256 | float32 | [0, 1] |
-| Radar | 2 × 256 × 256 | float32 | [0, 1] |
-| Clear optical | 13 × 256 × 256 | float32 | [0, 1] |
-| Cloud probability | 1 × 256 × 256 | float32 | [0, 1] |
-| Target validity | 1 × 256 × 256 | bool | — |
-| Coverage | scalar | float32 | [0, 1] |
-| ID | string | — | — |
+| `cloudy` | 13 × 256 × 256 | float32 | [0, 1] |
+| `radar` | 2 × 256 × 256 | float32 | [0, 1] |
+| `clear` | 13 × 256 × 256 | float32 | [0, 1] |
+| `cloud_prob` | 1 × 256 × 256 | float32 | [0, 1] |
+| `valid` (target validity) | 1 × 256 × 256 | bool | — |
+| `coverage` | scalar | float32 | [0, 1] |
+| `id` | string | — | — |
+
+Augmentation (training only): a random flip and 90° rotation, the same for every image field.
 
 ## Scaling
 
@@ -51,34 +63,21 @@ The radar ranges are the ones used by DSen2-CR and GLF-CR. The official loader's
 
 ## Validity
 
-- Optical pixel: invalid if all 13 bands are exactly 0. This rule is provisional, see "Left for the slice".
+- Optical pixel: invalid if all 13 bands are exactly 0. This rule is provisional, see "Left for the full data".
 - Radar pixel: invalid if it was NaN or infinite before filling.
-- L1 loss: pixels where the clear image is invalid are excluded, using the target validity field.
+- L1 loss: pixels where the clear image is invalid are excluded, using `valid`.
 - Cloud cross-entropy: pixels where the cloudy input is blank are excluded, because s2cloudless output is meaningless there. This is computed in the loss from the cloudy tensor (`cloudy.sum(0) == 0` per sample), with no extra field.
+- Training drops samples with `invalid_s2 > MAX_INVALID_TARGET` (`config.py`, provisional 0.5). Validation and test keep every sample, so the test set stays identical to the official one.
 
 ## Split
 
-The official scene lists, matched by exact folder name: 155 training scenes, 10 validation, 10 test.
+The official scene lists, matched by exact folder name: 155 training scenes, 10 validation, 10 test (lists in `config.py`).
 
-```python
-VAL = [
-    "ROIs2017_winter_s1/s1_22", "ROIs1868_summer_s1/s1_19", "ROIs1970_fall_s1/s1_65",
-    "ROIs1158_spring_s1/s1_17", "ROIs2017_winter_s1/s1_107", "ROIs1868_summer_s1/s1_80",
-    "ROIs1868_summer_s1/s1_127", "ROIs2017_winter_s1/s1_130", "ROIs1868_summer_s1/s1_17",
-    "ROIs2017_winter_s1/s1_84",
-]
-TEST = [
-    "ROIs1158_spring_s1/s1_106", "ROIs1158_spring_s1/s1_123", "ROIs1158_spring_s1/s1_140",
-    "ROIs1158_spring_s1/s1_31", "ROIs1158_spring_s1/s1_44", "ROIs1868_summer_s1/s1_119",
-    "ROIs1868_summer_s1/s1_73", "ROIs1970_fall_s1/s1_139", "ROIs2017_winter_s1/s1_108",
-    "ROIs2017_winter_s1/s1_63",
-]
-```
-
-- Training is the 155-scene list in the official loader (`SEN12MSCR` class in `data/dataLoader.py` of the UnCRtainTS repository). It should equal every scene not in the two lists above; check this on the full dataset.
+- Training is every scene in neither list. It equals the 155-scene list in the official loader (`SEN12MSCR` class in `data/dataLoader.py` of the UnCRtainTS repository).
 - Exact matching is deliberate. The official loader filters by substring, so its training entry `s1_1` also matches `s1_106`, `s1_123` and `s1_140`, which puts 6 test scenes and 3 validation scenes into training. We do not reproduce that.
+- DSen2-CR's published split uses exactly the same 10 test scenes (with no leak), so its benchmark numbers are on our test scenes. It was made on an earlier version of the dataset, so patch counts differ slightly.
+- Check: the SEN12MS-CR paper gives 7,893 test patches. `build_index.py` prints our count next to it.
 - A patch missing any of its three files is left out of the index.
-- Broken samples are dropped from training only. Validation and test keep every sample, so the test set stays identical to the official one.
 
 ## Model interface
 
@@ -86,11 +85,9 @@ TEST = [
 - Output: 13 optical bands in the same order, plus 1 cloud channel.
 - Band indices: RGB is 3, 2, 1. NDVI uses 7 (B8) and 3 (B4).
 
-## Left for the slice
+## Left for the full data (from the `build_index.py` summary)
 
-- The exact file naming and file types.
-- Radar channel order: confirm it is VV then VH. The second channel should look darker on average.
-- Optical no-data pattern: count pixels where all bands are 0 and pixels where any band is 0. This decides the optical validity rule.
-- The storage format of the mask files.
-- The threshold for "mostly invalid".
+- Optical no-data pattern (all bands 0 vs any band 0): decides the optical validity rule. The slice has no zero pixels at all.
+- The "mostly invalid" threshold (`MAX_INVALID_TARGET`).
 - Whether a validity input channel is needed.
+- Scene counts 155 / 10 / 10 and the test count against 7,893.

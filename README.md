@@ -26,6 +26,19 @@ pip install -r requirements.txt
 
 `uv.lock` pins exact versions; `requirements.txt` is generated from it for non-uv users.
 
+## Data pipeline
+
+```bash
+scripts/download.sh                                   # SEN12MS-CR into data/raw (DEST=... to change)
+uv run python scripts/build_index.py --root <raw> --out <derived> --workers 32   # masks + index.csv
+uv run pytest                                         # tests on fake data, no download needed
+```
+
+```python
+from dataset import SEN12MSCR
+train = SEN12MSCR("<derived>/index.csv", root="<raw>", split="train", augment=True)
+```
+
 ## Changing dependencies
 
 Edit `pyproject.toml` (or use `uv add <pkg>`), then regenerate both files:
