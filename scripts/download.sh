@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Download SEN12MS-CR into data/raw/.
-# Per archive: download -> verify sha512 -> extract -> delete archive.
-# Re-running is safe: extracted archives are skipped, partial downloads resume.
+# Download SEN12MS-CR into data/raw/
+# Per archive: download -> verify sha512 -> extract -> delete archive
+# Re-running is safe: extracted archives are skipped, partial downloads resume
 #
 # Usage: scripts/download.sh                    # all four seasons (~292 GB download, ~480 GB extracted)
 #        scripts/download.sh ROIs2017_winter    # one or more seasons

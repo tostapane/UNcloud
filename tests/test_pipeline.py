@@ -185,7 +185,7 @@ def test_slice_creation_and_crs_validation(tmp_path):
     assert prepare(root, sliced, samples=4, scenes=3) == 4
     assert [len(paths) for paths in matched_files(sliced)] == [4, 4, 4]
     assert [len(items) for items in bi.inventory(sliced)[0].values()] == [2, 1, 1]
-    # Keep selecting after the shortest scene is exhausted.
+    # Keep selecting after the shortest scene is exhausted
     uneven = tmp_path / "uneven-slice"
     assert prepare(root, uneven, samples=7, scenes=3) == 7
     assert [len(items) for items in bi.inventory(uneven)[0].values()] == [4, 2, 1]

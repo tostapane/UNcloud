@@ -16,7 +16,7 @@ def prepare(root, out, samples=64, scenes=4):
         raise ValueError(f"destination already exists: {out}; choose a new slice directory")
     entries, _ = inventory(root)
     groups = [items for items in entries.values() if items][:scenes]
-    # Round-robin so a multi-scene slice actually contains several locations.
+    # Round-robin so a multi-scene slice actually contains several locations
     items = []
     for index in range(max((len(group) for group in groups), default=0)):
         for group in groups:
