@@ -29,7 +29,7 @@ pip install -r requirements.txt
 
 `uv.lock` pins exact versions; `requirements.txt` is generated from it for non-uv users.
 
-On macOS, s2cloudless's LightGBM needs OpenMP: `brew install libomp`. Without it, `build_index.py` and `tests/test_pipeline.py` fail on import with `Library not loaded: @rpath/libomp.dylib`; `evaluate.py` does not need it.
+On macOS, s2cloudless needs OpenMP: `brew install libomp`.
 
 ## Data pipeline
 
