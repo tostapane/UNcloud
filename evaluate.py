@@ -1,12 +1,15 @@
 """Score cloud removal per image with the UnCRtainTS benchmark metrics.
 
     python evaluate.py --root data/raw --index data/derived/index.csv --split test --out results/baseline
+    python evaluate.py --root data/raw --index data/derived/index.csv --split test --out results/run1 \\
+        --checkpoint /volume/run1/best.pt --tta
 """
 
 import argparse
 import bisect
 import csv
 import hashlib
+import json
 import math
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,18 +37,30 @@ VALID_METRICS = [f"{m}_valid" for m in METRICS]
 PIXEL_METRICS = ["mae_cloudy_px", "mae_clear_px", "ndvi_mae"]
 SCORES = METRICS + VALID_METRICS + PIXEL_METRICS
 
+
+def faithful(names):
+    return [f"{n}_f" for n in names]
+
+
 INFO = ["id", "split", "season", "coverage"]
 EXTRA = ["n_valid_px", "n_cloudy_px", "n_clear_px", "cloudy_px_frac", "scene"]
 BASELINE_FIELDS = INFO + METRICS + PIXEL_METRICS + VALID_METRICS + EXTRA
+MODEL_FIELDS = (INFO + METRICS + faithful(METRICS) + PIXEL_METRICS + faithful(PIXEL_METRICS)
+                + VALID_METRICS + faithful(VALID_METRICS) + ["pred_cloud_frac"] + EXTRA)
 
 SEASONS = [s.split("_", 1)[1] for s in config.SEASONS]
 COVERAGE_EDGES = [0.2, 0.4, 0.6, 0.8]
 COVERAGE_BINS = ["[0.0,0.2)", "[0.2,0.4)", "[0.4,0.6)", "[0.6,0.8)", "[0.8,1.0]"]
 META_FIELDS = ["run_kind", "benchmark_check", "split", "n_split", "limit", "n_evaluated", "n_scenes",
-               "index", "index_sha256", "metric_revision", "upstream_metrics", "created_utc"]
+               "index", "index_sha256", "checkpoint", "checkpoint_sha256", "checkpoint_step",
+               "checkpoint_val_psnr", "model_args", "tta", "precision", "metric_revision",
+               "upstream_metrics", "created_utc"]
 SUMMARY_FIELDS = ["method", "group_by", "group", "metric", "mean", "n", "n_nan", "n_inf", "n_images",
                   "paired_mean", "paired_n"] + META_FIELDS
-OUTPUTS = ["baseline_per_image.csv", "summary.csv"]
+OUTPUTS = ["baseline_per_image.csv", "model_per_image.csv", "summary.csv"]
+
+# Eight views: k quarter turns, then an optional left-right flip
+VIEWS = [(k, flip) for flip in (False, True) for k in range(4)]
 
 
 def _filter(x, kernel):
@@ -129,6 +144,52 @@ def cloud_mask(prob):
     smooth = cv2.filter2D(prob, -1, kernel / kernel.sum(), borderType=cv2.BORDER_REFLECT)
     mask = (smooth > s["threshold"]).astype(np.uint8)
     return cv2.dilate(mask, _disk(s["dilation_size"])).astype(bool)
+
+
+def view(x, k, flip):
+    x = torch.rot90(x, k, dims=(-2, -1))
+    return x.flip(-1) if flip else x
+
+
+def unview(x, k, flip):
+    if flip:
+        x = x.flip(-1)
+    return torch.rot90(x, -k, dims=(-2, -1))
+
+
+@torch.inference_mode()
+def predict(model, cloudy, radar, tta=False, bf16=False):
+    """Returns (raw, probability, faithful). With tta, each of the eight views gives
+    clamp(cloudy + correction, 0, 1) and sigmoid(logits) mapped back to the original orientation;
+    raw and probability are their means, and the faithful blend uses those means."""
+    x = torch.cat((cloudy, radar), dim=1)
+    views = VIEWS if tta else VIEWS[:1]
+    raw, prob = torch.zeros_like(cloudy), torch.zeros_like(cloudy[:, :1])
+    for k, flip in views:
+        with torch.autocast(cloudy.device.type, dtype=torch.bfloat16, enabled=bf16):
+            correction, logits = model(view(x, k, flip))
+        correction, logits = unview(correction.float(), k, flip), unview(logits.float(), k, flip)
+        if correction.shape != cloudy.shape or logits.shape != prob.shape:
+            raise ValueError("Expected a correction shaped like cloudy and one cloud logit per pixel")
+        raw += (cloudy + correction).clamp(0, 1)
+        prob += torch.sigmoid(logits)
+    raw /= len(views)
+    prob /= len(views)
+    return raw, prob, (1 - prob) * cloudy + prob * raw
+
+
+def load_model(path, device):
+    """Rebuild the model saved by train.py in best.pt: UNet(**model_args) with strictly loaded weights."""
+    from model import UNet  # only checkpoint runs need model.py
+
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    if not isinstance(state, dict) or not {"model", "model_args"} <= state.keys():
+        raise ValueError(f"{path} is not a train.py checkpoint (needs 'model' and 'model_args')")
+    if "ema" in state:
+        raise ValueError(f"{path} is latest.pt (raw training weights); evaluate best.pt, the selected EMA model")
+    model = UNet(**state["model_args"])
+    model.load_state_dict(state["model"], strict=True)
+    return model.to(device).eval(), state
 
 
 def season_of(sample_id):
@@ -220,7 +281,7 @@ def print_split_counts(index):
         print(f"{split}: {n} images, {scenes} scenes (official {len(config.SPLITS[split])} scenes)")
 
 
-def run_metadata(args, ds, n_split):
+def run_metadata(args, ds, n_split, state):
     scenes = {scene_of(r) for r in ds.rows}
     n = len(ds.rows)
     missing = sorted(config.SPLITS["test"] - scenes)
@@ -240,6 +301,13 @@ def run_metadata(args, ds, n_split):
         run_kind=run_kind, benchmark_check=check, split=args.split, n_split=n_split,
         limit="" if args.limit is None else args.limit, n_evaluated=n, n_scenes=len(scenes),
         index=str(args.index), index_sha256=sha256(args.index),
+        checkpoint=str(args.checkpoint or ""), checkpoint_sha256=sha256(args.checkpoint) if args.checkpoint else "",
+        checkpoint_step=state.get("step", "") if state else "",
+        checkpoint_val_psnr=state.get("val_psnr", "") if state else "",
+        model_args=json.dumps(state["model_args"], sort_keys=True) if state else "",
+        tta=("8 (flips x rot90; mean of per-view clamped raw and per-view sigmoid)" if args.tta else "none")
+        if args.checkpoint else "n/a",
+        precision=("bf16 autocast" if args.bf16 else "fp32") if args.checkpoint else "n/a",
         metric_revision=METRIC_REVISION, upstream_metrics=UPSTREAM,
         created_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
     )
@@ -259,7 +327,8 @@ def evaluate(args):
         raise ValueError("index.csv has duplicate ids in this split")
 
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    meta = run_metadata(args, ds, n_split)
+    model, state = load_model(args.checkpoint, device) if args.checkpoint else (None, None)
+    meta = run_metadata(args, ds, n_split, state)
     if meta["run_kind"] == "development":
         print(f"DEVELOPMENT RUN: split={args.split}, {len(ds.rows)} of {n_split} images")
     if meta["benchmark_check"].startswith("MISMATCH"):
@@ -273,11 +342,14 @@ def evaluate(args):
         path.unlink()
 
     baseline_csv = PartialCSV(args.out / OUTPUTS[0], BASELINE_FIELDS)
-    tables = {"baseline": []}
+    model_csv = PartialCSV(args.out / OUTPUTS[1], MODEL_FIELDS) if model else None
+    tables = {"baseline": []} | ({"raw": [], "faithful": []} if model else {})
     loader = DataLoader(ds, batch_size=args.batch_size, num_workers=args.workers, pin_memory=device.type == "cuda")
     with torch.inference_mode():
         for batch in tqdm(loader, desc="evaluate", unit="batch"):
             cloudy = batch["cloudy"].to(device)
+            if model:
+                raw, prob, blend = predict(model, cloudy, batch["radar"].to(device), args.tta, args.bf16)
             metric_device = device if device.type != "mps" else torch.device("cpu")  # MPS has no float64
             for i, sid in enumerate(batch["id"]):
                 r = rows[sid]
@@ -294,10 +366,20 @@ def evaluate(args):
                 base = score(inp, target, valid, cloudy_px, clear_px)
                 baseline_csv.write(info | base | extra)
                 tables["baseline"].append(info | base)
-    summary = PartialCSV(args.out / OUTPUTS[1], SUMMARY_FIELDS)
+                if model:
+                    s_raw = score(raw[i].to(metric_device, torch.float64), target, valid, cloudy_px, clear_px)
+                    s_f = score(blend[i].to(metric_device, torch.float64), target, valid, cloudy_px, clear_px)
+                    model_csv.write(info | s_raw | {f"{k}_f": v for k, v in s_f.items()}
+                                    | dict(pred_cloud_frac=prob[i].mean().item()) | extra)
+                    tables["raw"].append(info | s_raw)
+                    tables["faithful"].append(info | s_f)
+
+    summary = PartialCSV(args.out / OUTPUTS[2], SUMMARY_FIELDS)
     for row in summarize(tables, meta):
         summary.write(row)
     baseline_csv.commit()
+    if model_csv:
+        model_csv.commit()
     summary.commit()
 
     print(f"{meta['run_kind']} run, {len(ds.rows)} images, {meta['n_scenes']} scenes: {meta['benchmark_check']}")
@@ -314,6 +396,9 @@ def main(argv=None):
     parser.add_argument("--root", type=Path, help="folder with the raw ROIs* folders")
     parser.add_argument("--split", default="test", choices=["train", "val", "test"])
     parser.add_argument("--out", type=Path, help="output folder for the CSVs")
+    parser.add_argument("--checkpoint", type=Path, help="best.pt from train.py (needs model.py); omit for the baseline only")
+    parser.add_argument("--tta", action="store_true", help="average the model over eight flips and rotations")
+    parser.add_argument("--bf16", action="store_true", help="run the model under bf16 autocast (as train.py on CUDA)")
     parser.add_argument("--limit", type=int, help="first N images of the split (development runs)")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--workers", type=int, default=4)
@@ -328,6 +413,8 @@ def main(argv=None):
         parser.error("--root and --out are required unless --list-splits")
     if args.batch_size < 1 or args.workers < 0 or (args.limit is not None and args.limit < 1):
         parser.error("batch size and limit must be positive, workers nonnegative")
+    if (args.tta or args.bf16) and not args.checkpoint:
+        parser.error("--tta and --bf16 need --checkpoint")
     return evaluate(args)
 
 

@@ -27,6 +27,26 @@ INDEX_FIELDS = ["id", "split", "s1", "s2", "s2_cloudy", "mask", "coverage", "inv
                 "invalid_s2_cloudy", "anyzero_s2", "anyzero_s2_cloudy"]
 REQUIRED_BASELINE = ["id", "split", "season", "coverage", "psnr", "ssim", "sam", "mae", "rmse",
                      "mae_cloudy_px", "mae_clear_px", "ndvi_mae"]
+REQUIRED_MODEL = ["id", "split", "season", "coverage", "psnr", "ssim", "sam", "mae", "rmse",
+                  "psnr_f", "ssim_f", "sam_f", "mae_f", "rmse_f", "mae_cloudy_px", "mae_clear_px", "ndvi_mae"]
+
+STUB = '''
+import torch
+
+class UNet(torch.nn.Module):
+    """Pointwise stand-in: correction = scale * cloudy + shift, logits = logit."""
+    def __init__(self, scale=0.0, shift=0.0, logit=0.0):
+        super().__init__()
+        self.head = torch.nn.Conv2d(15, 14, 1)
+        torch.nn.init.zeros_(self.head.weight)
+        with torch.no_grad():
+            self.head.weight[:13, :13, 0, 0] = scale * torch.eye(13)
+            self.head.bias[:13] = shift
+            self.head.bias[13] = logit
+
+    def forward(self, x):
+        return self.head(x).split((13, 1), dim=1)
+'''
 
 
 def write_tif(path, arr):
@@ -94,6 +114,24 @@ def read_csv(path):
 def run(root, index, out, *extra):
     return ev.main(["--root", str(root), "--index", str(index), "--out", str(out), "--workers", "0",
                     "--device", "cpu", *map(str, extra)])
+
+
+@pytest.fixture
+def stub(tmp_path, monkeypatch):
+    """A stand-in model.py on the import path, as the team model.py would be."""
+    (tmp_path / "model.py").write_text(STUB)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    sys.modules.pop("model", None)
+
+    def save(path, **model_args):
+        import model as stub_unet
+        from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
+        ema = AveragedModel(stub_unet.UNet(**model_args), multi_avg_fn=get_ema_multi_avg_fn(0.999))
+        torch.save(dict(model=ema.module.state_dict(), model_args=model_args, val_psnr=30.0, step=7), path)  # as train.py
+        return path
+
+    yield save
+    sys.modules.pop("model", None)
 
 
 def image(seed, lo=0.05, hi=0.95):
@@ -264,6 +302,92 @@ def test_cloud_mask_matches_s2cloudless():
     assert np.array_equal(np.stack([ev.cloud_mask(p) for p in probs]), expected.astype(bool))
 
 
+# ---------------------------------------------------------------- model output
+
+
+def test_views_invert():
+    x = torch.arange(2 * 3 * 4 * 4, dtype=torch.float32).view(2, 3, 4, 4)
+    seen = set()
+    for k, flip in ev.VIEWS:
+        v = ev.view(x, k, flip)
+        expected = np.rot90(x.numpy(), k, axes=(-2, -1))
+        assert np.array_equal(v.numpy(), expected[..., ::-1] if flip else expected)
+        assert torch.equal(ev.unview(v, k, flip), x)
+        seen.add(v.numpy().tobytes())
+    assert len(ev.VIEWS) == len(seen) == 8
+
+
+def test_prediction_contract(stub, tmp_path):
+    import model as stub_unet
+    cloudy, radar = image(4, 0.1, 0.8).float()[None], torch.rand(1, 2, P, P)
+    raw, prob, blend = ev.predict(stub_unet.UNet(), cloudy, radar)
+    assert torch.equal(raw, cloudy) and torch.equal(blend, cloudy) and torch.all(prob == 0.5)
+
+    raw, prob, blend = ev.predict(stub_unet.UNet(shift=0.1, logit=math.log(1 / 3)), cloudy, radar)
+    assert torch.allclose(raw, cloudy + 0.1, atol=1e-6)  # added once
+    assert torch.allclose(prob, torch.tensor(0.25), atol=1e-6)
+    assert torch.allclose(blend, 0.75 * cloudy + 0.25 * raw, atol=1e-6)
+    raw, _, _ = ev.predict(stub_unet.UNet(shift=0.5), cloudy, radar)
+    assert raw.max() == 1 and torch.allclose(raw, (cloudy + 0.5).clamp(0, 1))
+
+
+def test_prediction_matches_train_forward_pass(stub):
+    import model as stub_unet
+    import train
+    net = stub_unet.UNet(shift=0.01)
+    with torch.no_grad():  # outputs depend on the radar channels, so a different input order changes them
+        net.head.weight[:13, 13] = 0.2
+        net.head.weight[13, 14] = -1.0
+    cloudy, radar = image(6, 0.1, 0.7).float()[None], torch.rand(1, 2, P, P)
+    raw, prob, _ = ev.predict(net, cloudy, radar)
+    reconstruction, logits, _ = train.forward_pass(net, dict(cloudy=cloudy, radar=radar), torch.device("cpu"))
+    assert torch.equal(raw, reconstruction.clamp(0, 1)) and torch.equal(prob, torch.sigmoid(logits))
+
+
+def test_tta_maps_views_back(stub):
+    import model as stub_unet
+    cloudy, radar = image(5).float()[None], torch.rand(1, 2, P, P)
+    pointwise = stub_unet.UNet(scale=-0.5, shift=0.05, logit=1.0)
+    with torch.no_grad():
+        pointwise.head.weight[13, :13, 0, 0] = torch.linspace(-1, 1, 13)  # logits depend on the pixel
+    plain, tta = ev.predict(pointwise, cloudy, radar), ev.predict(pointwise, cloudy, radar, tta=True)
+    for a, b in zip(plain, tta):  # an equivariant model is unchanged when every view is mapped back
+        assert torch.allclose(a, b, atol=1e-6)
+
+    class Fixed(torch.nn.Module):  # same output in every view: TTA must average its eight orientations
+        def __init__(self):
+            super().__init__()
+            self.pattern = torch.linspace(-0.3, 0.3, 13 * P * P).view(1, 13, P, P)
+
+        def forward(self, x):
+            return self.pattern.expand(len(x), -1, -1, -1), self.pattern[:, :1].expand(len(x), -1, -1, -1) * 10
+
+    raw, prob, blend = ev.predict(Fixed(), cloudy, radar, tta=True)
+    pattern = Fixed().pattern.numpy()
+    orbit = [np.rot90(pattern, k, axes=(-2, -1)) for k in range(4)]
+    orbit += [o[..., ::-1] for o in orbit]
+    expected_raw = np.mean([np.clip(cloudy.numpy() + o, 0, 1) for o in orbit], 0)
+    expected_prob = np.mean([1 / (1 + np.exp(-10 * o[:, :1])) for o in orbit], 0)
+    assert np.allclose(raw.numpy(), expected_raw, atol=1e-6)
+    assert np.allclose(prob.numpy(), expected_prob, atol=1e-6)
+    assert np.allclose(blend.numpy(), (1 - expected_prob) * cloudy.numpy() + expected_prob * expected_raw, atol=1e-6)
+
+
+def test_checkpoint_loading(stub, tmp_path):
+    good = stub(tmp_path / "best.pt", shift=0.1)
+    model, state = ev.load_model(good, torch.device("cpu"))
+    assert not model.training and state["model_args"] == {"shift": 0.1}
+    bad = torch.load(good)
+    bad["model"]["extra.weight"] = torch.zeros(1)
+    torch.save(bad, tmp_path / "extra.pt")
+    with pytest.raises(RuntimeError, match="Unexpected key"):  # strict loading
+        ev.load_model(tmp_path / "extra.pt", torch.device("cpu"))
+    latest = torch.load(good) | {"ema": {}, "optimizer": {}}
+    torch.save(latest, tmp_path / "latest.pt")
+    with pytest.raises(ValueError, match="latest.pt"):
+        ev.load_model(tmp_path / "latest.pt", torch.device("cpu"))
+
+
 # ---------------------------------------------------------------- CLI and CSVs
 
 
@@ -322,7 +446,7 @@ def test_baseline_csv_and_summary(tmp_path):
     meta = summary[0]
     assert meta["run_kind"] == "development"  # 4 of the 10 test scenes
     assert meta["benchmark_check"].startswith("MISMATCH: 5 images, paper has 7893; 4 of 10 test scenes")
-    assert (meta["split"], meta["limit"]) == ("test", "")
+    assert (meta["split"], meta["tta"], meta["checkpoint"], meta["limit"]) == ("test", "n/a", "", "")
     assert meta["upstream_metrics"] == ev.UPSTREAM and meta["metric_revision"] == ev.METRIC_REVISION
 
 
@@ -341,13 +465,58 @@ def test_final_run_needs_every_test_scene(tmp_path, monkeypatch):
     assert read_csv(tmp_path / "limited/summary.csv")[0]["run_kind"] == "development"
 
 
-def test_batch_size_does_not_change_scores(tmp_path):
+def test_model_csv_matches_contract(stub, tmp_path):
+    images = []
+    for i, (season, scene) in enumerate([("ROIs1158_spring", 106), ("ROIs1868_summer", 73), ("ROIs2017_winter", 108)]):
+        clear = np.random.default_rng(i).integers(1000, 8000, (13, P, P), dtype=np.uint16)
+        images.append(sample(season, scene, i, coverage=f"{i / 2:.6f}", clear=clear, cloudy=clear - 1000))
+    root, index = make_index(tmp_path, images)
+    zero = stub(tmp_path / "zero.pt")
+    run(root, index, tmp_path / "zero", "--checkpoint", zero)
+    base = read_csv(tmp_path / "zero/baseline_per_image.csv")
+    model = read_csv(tmp_path / "zero/model_per_image.csv")
+    assert list(model[0])[:len(REQUIRED_MODEL)] == REQUIRED_MODEL and list(model[0]) == ev.MODEL_FIELDS
+    for name in ("mae_cloudy_px_f", "mae_clear_px_f", "ndvi_mae_f"):
+        assert name in model[0]
+    assert [r["id"] for r in model] == [r["id"] for r in base] and len({r["id"] for r in model}) == 3
+    for b, m in zip(base, model):  # zero correction reproduces the baseline, raw and faithful
+        assert b["coverage"] == m["coverage"]
+        for metric in ev.METRICS + ev.PIXEL_METRICS:
+            assert float(m[metric]) == pytest.approx(float(b[metric]), rel=1e-6, abs=1e-9)
+            assert float(m[f"{metric}_f"]) == pytest.approx(float(b[metric]), rel=1e-6, abs=1e-9)
+
+    # cloudy = clear - 0.1: a +0.1 correction is exact; p = 0.25 leaves 0.75 of the error in the faithful output
+    fixed = stub(tmp_path / "fixed.pt", shift=0.1, logit=math.log(1 / 3))
+    run(root, index, tmp_path / "fixed", "--checkpoint", fixed)
+    model = read_csv(tmp_path / "fixed/model_per_image.csv")
+    for m in model:
+        assert float(m["mae"]) == pytest.approx(0, abs=1e-6) and float(m["mae_f"]) == pytest.approx(0.075, abs=1e-6)
+        assert float(m["rmse_f"]) == pytest.approx(0.075, abs=1e-6)
+        assert float(m["pred_cloud_frac"]) == pytest.approx(0.25, abs=1e-6)
+    summary = read_csv(tmp_path / "fixed/summary.csv")
+    assert {r["method"] for r in summary} == {"baseline", "raw", "faithful"}
+    overall = {(r["method"], r["metric"]): r for r in summary if r["group_by"] == "all"}
+    assert float(overall[("faithful", "mae")]["mean"]) == pytest.approx(0.075, abs=1e-6)
+    assert float(overall[("baseline", "mae")]["mean"]) == pytest.approx(0.1, abs=1e-6)
+    assert all(overall[(m, "mae")]["paired_n"] == "3" for m in ("baseline", "raw", "faithful"))
+    meta = summary[0]
+    assert meta["checkpoint_sha256"] == hashlib.sha256(fixed.read_bytes()).hexdigest()
+    assert (meta["checkpoint_step"], meta["tta"], meta["precision"]) == ("7", "none", "fp32")
+
+    run(root, index, tmp_path / "tta", "--checkpoint", fixed, "--tta")
+    assert read_csv(tmp_path / "tta/summary.csv")[0]["tta"].startswith("8 ")
+
+
+@pytest.mark.parametrize("with_model", [False, True])
+def test_batch_size_does_not_change_scores(stub, tmp_path, with_model):
     images = [sample("ROIs1158_spring", 106, p, seed=p, error=200 * p) for p in (1, 2, 3)]
     root, index = make_index(tmp_path, images)
+    extra = ["--checkpoint", stub(tmp_path / "best.pt", scale=-0.1, shift=0.02, logit=0.5)] if with_model else []
+    names = ["model_per_image.csv" if with_model else "baseline_per_image.csv"]
     results = []
     for bs in (1, 2):
-        run(root, index, tmp_path / f"bs{bs}", "--batch-size", bs)
-        results.append({r["id"]: r for r in read_csv(tmp_path / f"bs{bs}/baseline_per_image.csv")})
+        run(root, index, tmp_path / f"bs{bs}", "--batch-size", bs, *extra)
+        results.append({r["id"]: r for name in names for r in read_csv(tmp_path / f"bs{bs}" / name)})
     one, two = results
     assert len({r["mae"] for r in one.values()}) == 3  # the images really have different errors
     assert one == two
@@ -382,9 +551,11 @@ def test_empty_split_limit_and_overwrite(tmp_path, capsys):
     rows = read_csv(tmp_path / "out/baseline_per_image.csv")
     meta = read_csv(tmp_path / "out/summary.csv")[0]
     assert len(rows) == 2 and (meta["run_kind"], meta["limit"], meta["n_split"]) == ("development", "2", "3")
+    (tmp_path / "out/model_per_image.csv").write_text("stale")
     with pytest.raises(SystemExit, match="already has"):
         run(root, index, tmp_path / "out", "--split", "train")
     run(root, index, tmp_path / "out", "--split", "train", "--overwrite")
+    assert not (tmp_path / "out/model_per_image.csv").exists()
     assert len(read_csv(tmp_path / "out/baseline_per_image.csv")) == 3
 
 
