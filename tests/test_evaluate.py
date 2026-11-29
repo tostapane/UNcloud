@@ -1,6 +1,11 @@
-"""Tests of evaluate.py on small synthetic GeoTIFF datasets with known errors, cloud maps and coverage."""
+"""Tests of evaluate.py on small synthetic GeoTIFF datasets with known errors, cloud maps and coverage.
+
+The upstream comparison needs: uv run python scripts/fetch_upstream_metrics.py
+"""
 
 import csv
+import hashlib
+import importlib.util
 import math
 import os
 import subprocess
@@ -175,6 +180,75 @@ def test_coverage_bins():
         "[0.0,0.2)", "[0.0,0.2)", "[0.2,0.4)", "[0.4,0.6)", "[0.6,0.8)", "[0.8,1.0]", "[0.8,1.0]", "[0.8,1.0]"]
     with pytest.raises(ValueError):
         ev.coverage_bin(1.000001)
+
+
+def load_upstream():
+    from fetch_upstream_metrics import FILES
+    base = Path(os.environ.get("UNCRTAINTS_DIR", REPO / ".cache" / "uncrtaints"))
+    if not (base / "model/src/learning/metrics.py").exists():
+        pytest.skip("upstream metric code missing: uv run python scripts/fetch_upstream_metrics.py")
+    for name, digest in FILES.items():
+        assert hashlib.sha256((base / name).read_bytes()).hexdigest() == digest, f"{name} is not the pinned revision"
+    path, modules = list(sys.path), set(sys.modules)
+    sys.path.insert(0, str(base))
+    try:
+        spec = importlib.util.spec_from_file_location("uncrtaints_metrics", base / "model/src/learning/metrics.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path[:] = path
+        for name in set(sys.modules) - modules:
+            sys.modules.pop(name)
+    return module
+
+
+def smooth_pair(seed=0):
+    g = torch.Generator().manual_seed(seed)
+    y, x = torch.meshgrid(torch.linspace(0, 1, 64, dtype=torch.float64),
+                          torch.linspace(0, 1, 64, dtype=torch.float64), indexing="ij")
+    b = torch.arange(13, dtype=torch.float64)[:, None, None]
+    target = 0.3 + 0.2 * torch.sin(6 * x + 0.3 * b) * torch.cos(4 * y - 0.2 * b)
+    target = target + 0.05 * torch.rand(13, 64, 64, generator=g, dtype=torch.float64)
+    pred = target + 0.08 * torch.cos(5 * x * y + b) + 0.03 * torch.randn(13, 64, 64, generator=g, dtype=torch.float64)
+    return pred.clamp(0, 1), target
+
+
+# Upstream computes in the input dtype with a 2-D float32 window; ours is float64 with the same float32 1-D
+# weights applied separably, which leaves about 1.5e-7 in SSIM
+UPSTREAM_TOL = {
+    torch.float64: dict(psnr=1e-9, ssim=5e-7, sam=1e-9, mae=1e-12, rmse=1e-12),
+    torch.float32: dict(psnr=1e-5, ssim=1e-6, sam=1e-5, mae=1e-7, rmse=1e-7),
+}
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float32])
+def test_matches_upstream_img_metrics(dtype):
+    upstream = load_upstream()
+    for seed in range(3):
+        pred, target = smooth_pair(seed)
+        ref = upstream.img_metrics(target[None].to(dtype), pred[None].to(dtype))
+        ours = ev.score(pred, target, *masks(size=64))
+        for m, tol in UPSTREAM_TOL[dtype].items():
+            assert ours[m] == pytest.approx(ref[m.upper()], abs=tol), (m, seed)
+        assert 20 < ours["psnr"] < 30 and 0.5 < ours["ssim"] < 0.9 and 5 < ours["sam"] < 20  # nondegenerate
+
+
+def test_upstream_edge_cases():
+    upstream = load_upstream()
+    pred, target = smooth_pair()
+    ref = upstream.img_metrics(target[None], target[None])
+    ours = ev.score(target, target, *masks(size=64))
+    assert ref["PSNR"] == ours["psnr"] == math.inf
+    target[:, 0, 0] = 0
+    ref = upstream.img_metrics(target[None], pred[None])
+    ours = ev.score(pred, target, *masks(size=64))
+    assert math.isnan(ref["SAM"]) and math.isnan(ours["sam"])
+    agg = upstream.avg_img_metrics()  # upstream mean skips NaN and keeps inf
+    for v in (1.0, math.nan, 3.0):
+        agg.add({"SAM": v})
+    for v in (30.0, math.inf):
+        agg.add({"PSNR": v})
+    assert agg.value()["SAM"] == ev.mean([1.0, 3.0]) and agg.value()["PSNR"] == math.inf
 
 
 def test_cloud_mask_matches_s2cloudless():
