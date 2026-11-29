@@ -193,7 +193,10 @@ def load_model(path, device):
 
 
 def season_of(sample_id):
-    return next(s.split("_", 1)[1] for s in config.SEASONS if sample_id.startswith(s + "_"))
+    for s in config.SEASONS:
+        if sample_id.startswith(s + "_"):
+            return s.split("_", 1)[1]
+    raise ValueError(f"id without a season prefix: {sample_id}")
 
 
 def scene_of(row):

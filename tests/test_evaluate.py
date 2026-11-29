@@ -145,9 +145,6 @@ def masks(valid=None, cloud=None, size=P):
     return valid, valid & cloud, valid & ~cloud
 
 
-# ---------------------------------------------------------------- metrics
-
-
 def test_identical_and_constant_error():
     x = image(0, 0.0, 0.75)
     same = ev.score(x, x, *masks())
@@ -218,6 +215,12 @@ def test_coverage_bins():
         "[0.0,0.2)", "[0.0,0.2)", "[0.2,0.4)", "[0.4,0.6)", "[0.6,0.8)", "[0.8,1.0]", "[0.8,1.0]", "[0.8,1.0]"]
     with pytest.raises(ValueError):
         ev.coverage_bin(1.000001)
+
+
+def test_season_from_id():
+    assert ev.season_of("ROIs1970_fall_139_p4") == "fall"
+    with pytest.raises(ValueError, match="season prefix"):
+        ev.season_of("ROIs9999_monsoon_1_p1")
 
 
 def load_upstream():
@@ -302,9 +305,6 @@ def test_cloud_mask_matches_s2cloudless():
     assert np.array_equal(np.stack([ev.cloud_mask(p) for p in probs]), expected.astype(bool))
 
 
-# ---------------------------------------------------------------- model output
-
-
 def test_views_invert():
     x = torch.arange(2 * 3 * 4 * 4, dtype=torch.float32).view(2, 3, 4, 4)
     seen = set()
@@ -317,7 +317,7 @@ def test_views_invert():
     assert len(ev.VIEWS) == len(seen) == 8
 
 
-def test_prediction_contract(stub, tmp_path):
+def test_prediction_contract(stub):
     import model as stub_unet
     cloudy, radar = image(4, 0.1, 0.8).float()[None], torch.rand(1, 2, P, P)
     raw, prob, blend = ev.predict(stub_unet.UNet(), cloudy, radar)
@@ -386,9 +386,6 @@ def test_checkpoint_loading(stub, tmp_path):
     torch.save(latest, tmp_path / "latest.pt")
     with pytest.raises(ValueError, match="latest.pt"):
         ev.load_model(tmp_path / "latest.pt", torch.device("cpu"))
-
-
-# ---------------------------------------------------------------- CLI and CSVs
 
 
 def test_baseline_cli_without_model_or_cuda(tmp_path):
