@@ -2,6 +2,7 @@
 
 import math
 
+import numpy as np
 import pytest
 import torch
 
@@ -88,3 +89,16 @@ def test_pixel_groups_and_empty_groups():
     assert math.isnan(none["mae_cloudy_px"])
     every = ev.score(pred, target, *masks(cloud=torch.ones(P, P, dtype=torch.bool)))
     assert math.isnan(every["mae_clear_px"])
+
+
+def test_cloud_mask_matches_s2cloudless():
+    try:
+        from s2cloudless import S2PixelCloudDetector
+    except (ImportError, OSError) as exc:  # lightgbm needs libomp
+        pytest.skip(f"s2cloudless unavailable: {exc}")
+    det = S2PixelCloudDetector(**config.S2CLOUDLESS)
+    rng = np.random.default_rng(0)
+    probs = np.round(rng.random((4, 64, 64)) ** 2 * 255).astype(np.uint8).astype(np.float32) / 255.0
+    probs[1, :20] = 1.0
+    expected = det.get_mask_from_prob(probs)
+    assert np.array_equal(np.stack([ev.cloud_mask(p) for p in probs]), expected.astype(bool))

@@ -2,6 +2,8 @@
 
 import math
 
+import cv2
+import numpy as np
 import torch
 from torch.nn import functional as F
 
@@ -85,3 +87,17 @@ def score(pred, target, valid, cloudy_px, clear_px):
     (np_, dp), (nt, dt) = ndvi(pred), ndvi(target)
     s["ndvi_mae"] = (np_ - nt).abs()[valid & dp & dt].mean()
     return {k: v.item() for k, v in s.items()}
+
+
+def _disk(radius):
+    return cv2.circle(np.zeros((2 * radius + 1,) * 2, np.uint8), (radius, radius), radius, color=1, thickness=-1)
+
+
+def cloud_mask(prob):
+    """Binary cloud mask behind index.csv coverage, rebuilt from the saved probability (H, W) float32 with
+    S2PixelCloudDetector.get_mask_from_prob post-processing (average_over, threshold, dilation_size)."""
+    s = config.S2CLOUDLESS
+    kernel = _disk(s["average_over"])
+    smooth = cv2.filter2D(prob, -1, kernel / kernel.sum(), borderType=cv2.BORDER_REFLECT)
+    mask = (smooth > s["threshold"]).astype(np.uint8)
+    return cv2.dilate(mask, _disk(s["dilation_size"])).astype(bool)
