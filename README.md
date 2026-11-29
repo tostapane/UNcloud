@@ -6,6 +6,7 @@ Cloud removal on SEN12MS-CR: a U-Net that takes a cloudy Sentinel-2 image plus S
 - `TEAM.md`: who does what, interfaces between parts, order of work
 - `data.md`: data model (files, scaling, validity, split)
 - `TODO.md`: architecture and data decisions
+- `evaluation.md`: metrics, per-image CSVs and summary written by `evaluate.py`
 - `config.py`: shared constants
 
 ## Setup
@@ -27,6 +28,8 @@ pip install -r requirements.txt
 ```
 
 `uv.lock` pins exact versions; `requirements.txt` is generated from it for non-uv users.
+
+On macOS, s2cloudless's LightGBM needs OpenMP: `brew install libomp`. Without it, `build_index.py` and `tests/test_pipeline.py` fail on import with `Library not loaded: @rpath/libomp.dylib`; `evaluate.py` does not need it.
 
 ## Data pipeline
 
@@ -53,6 +56,16 @@ Keep the raw data and `<derived>` on the cloud volume, and download/extract one 
 ```python
 from dataset import SEN12MSCR
 train = SEN12MSCR("<derived>/index.csv", root="<raw>", split="train", augment=True)
+```
+
+## Evaluation
+
+```bash
+uv run python scripts/fetch_upstream_metrics.py      # official metric code into .cache/, for the comparison test
+uv run python evaluate.py --index <derived>/index.csv --list-splits
+uv run python evaluate.py --root <raw> --index <derived>/index.csv --split test --out results/baseline
+uv run python evaluate.py --root <raw> --index <derived>/index.csv --split test --out results/run1 \
+    --checkpoint <run>/best.pt --tta
 ```
 
 ## Changing dependencies

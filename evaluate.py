@@ -1,4 +1,4 @@
-"""Score cloud removal per image with the UnCRtainTS benchmark metrics.
+"""Score cloud removal per image with the UnCRtainTS benchmark metrics. Usage and definitions: evaluation.md.
 
     python evaluate.py --root data/raw --index data/derived/index.csv --split test --out results/baseline
     python evaluate.py --root data/raw --index data/derived/index.csv --split test --out results/run1 \\
