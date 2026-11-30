@@ -23,7 +23,7 @@
 
 ### Training (starting values, confirm in the smoke test)
 - [ ] AdamW, peak learning rate 2e-4, warm-up, cosine decay, gradient clipping
-- [ ] Mixed precision, batch size 16–32
+- [ ] With bf16, compare training patches/s and peak GPU memory at batch sizes 8, 16 and 32
 - [ ] Exponential moving average of the weights
 - [ ] Full 256×256 patches
 - [ ] Set the schedule length from the measured pass time, aiming for 40–80 passes

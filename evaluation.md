@@ -33,7 +33,9 @@ uv run python -c "import csv; r = next(csv.DictReader(open('results/test-run1/su
 print(r['run_kind'], r['n_evaluated'], r['n_scenes'], r['benchmark_check'])"
 ```
 
-`run_kind` is `final` only for the whole test split with all 10 test scenes and no `--limit`; anything else is `development`. `benchmark_check` starts with `MISMATCH:` if the image count or scenes differ from the paper. An existing output folder is refused unless `--overwrite`.
+`run_kind` is `final` for an unlimited test run with 7,893 unique images and exactly the 10 official test scenes. An unlimited test run with a different count or scene set is marked `needs_review`. The `benchmark_check` column describes the mismatch. Limited runs and runs on training or validation data are marked `development`.
+
+Use `--overwrite` to replace an earlier set of CSVs. The evaluator stages the new files while scoring and publishes them after the summary is complete.
 
 Not yet run on real data: the baseline and the trained-checkpoint evaluation.
 

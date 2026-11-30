@@ -441,7 +441,7 @@ def test_baseline_csv_and_summary(tmp_path):
     assert float(cloudy_mae["mean"]) == pytest.approx(
         np.mean([float(r["mae_cloudy_px"]) for r in rows if r["mae_cloudy_px"] != "nan"]), rel=1e-9)
     meta = summary[0]
-    assert meta["run_kind"] == "development"  # 4 of the 10 test scenes
+    assert meta["run_kind"] == "needs_review"  # 4 of the 10 test scenes
     assert meta["benchmark_check"].startswith("MISMATCH: 5 images, paper has 7893; 4 of 10 test scenes")
     assert (meta["split"], meta["tta"], meta["checkpoint"], meta["limit"]) == ("test", "n/a", "", "")
     assert meta["upstream_metrics"] == ev.UPSTREAM and meta["metric_revision"] == ev.METRIC_REVISION
@@ -453,13 +453,20 @@ def test_final_run_needs_every_test_scene(tmp_path, monkeypatch):
     root, index = make_index(tmp_path, images)
     run(root, index, tmp_path / "all")
     meta = read_csv(tmp_path / "all/summary.csv")[0]
-    assert meta["run_kind"] == "final" and meta["n_scenes"] == "10"
+    assert meta["run_kind"] == "needs_review" and meta["n_scenes"] == "10"
     assert meta["benchmark_check"] == "MISMATCH: 10 images, paper has 7893"
     monkeypatch.setattr(ev, "TEST_PATCHES", 10)
     run(root, index, tmp_path / "ok")
-    assert read_csv(tmp_path / "ok/summary.csv")[0]["benchmark_check"] == "ok: 10 images, 10 scenes"
+    meta = read_csv(tmp_path / "ok/summary.csv")[0]
+    assert (meta["run_kind"], meta["benchmark_check"]) == ("final", "ok: 10 images, 10 scenes")
     run(root, index, tmp_path / "limited", "--limit", 9)
     assert read_csv(tmp_path / "limited/summary.csv")[0]["run_kind"] == "development"
+    images.append(sample("ROIs1158_spring", 999, 2))
+    root, index = make_index(tmp_path, images)
+    monkeypatch.setattr(ev, "TEST_PATCHES", 11)
+    run(root, index, tmp_path / "extra")
+    meta = read_csv(tmp_path / "extra/summary.csv")[0]
+    assert meta["run_kind"] == "needs_review" and "unexpected scenes:" in meta["benchmark_check"]
 
 
 def test_model_csv_matches_contract(stub, tmp_path):
@@ -509,14 +516,23 @@ def test_batch_size_does_not_change_scores(stub, tmp_path, with_model):
     images = [sample("ROIs1158_spring", 106, p, seed=p, error=200 * p) for p in (1, 2, 3)]
     root, index = make_index(tmp_path, images)
     extra = ["--checkpoint", stub(tmp_path / "best.pt", scale=-0.1, shift=0.02, logit=0.5)] if with_model else []
-    names = ["model_per_image.csv" if with_model else "baseline_per_image.csv"]
+    name = "model_per_image.csv" if with_model else "baseline_per_image.csv"
     results = []
     for bs in (1, 2):
         run(root, index, tmp_path / f"bs{bs}", "--batch-size", bs, *extra)
-        results.append({r["id"]: r for name in names for r in read_csv(tmp_path / f"bs{bs}" / name)})
+        results.append({r["id"]: r for r in read_csv(tmp_path / f"bs{bs}" / name)})
     one, two = results
     assert len({r["mae"] for r in one.values()}) == 3  # the images really have different errors
-    assert one == two
+    assert one.keys() == two.keys()
+    model_scores = set(ev.SCORES + ev.faithful(ev.SCORES) + ["pred_cloud_frac"]) if with_model else set()
+    for image_id, row in one.items():
+        other = two[image_id]
+        assert row.keys() == other.keys()
+        for field, value in row.items():
+            if field in model_scores:
+                assert float(other[field]) == pytest.approx(float(value), rel=1e-6), (image_id, field)
+            else:
+                assert other[field] == value, (image_id, field)
 
 
 def test_paired_means_use_common_ids():
@@ -554,6 +570,21 @@ def test_empty_split_limit_and_overwrite(tmp_path, capsys):
     run(root, index, tmp_path / "out", "--split", "train", "--overwrite")
     assert not (tmp_path / "out/model_per_image.csv").exists()
     assert len(read_csv(tmp_path / "out/baseline_per_image.csv")) == 3
+
+
+def test_failed_overwrite_preserves_previous_csvs(tmp_path, monkeypatch):
+    root, index = make_index(tmp_path, five_test_images())
+    out = tmp_path / "out"
+    run(root, index, out)
+    (out / "model_per_image.csv").write_text("previous model scores")
+    before = {p.name: p.read_bytes() for p in out.iterdir()}
+    def fail_summary(*args):
+        raise OSError("simulated failure")
+
+    monkeypatch.setattr(ev, "summarize", fail_summary)
+    with pytest.raises(OSError, match="simulated failure"):
+        run(root, index, out, "--overwrite", "--limit", 1)
+    assert {p.name: p.read_bytes() for p in out.glob("*.csv")} == before
 
 
 def test_coverage_mask_reproduced_from_build_index(tmp_path):

@@ -11,6 +11,7 @@ import csv
 import hashlib
 import json
 import math
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,7 +28,7 @@ from dataset import SEN12MSCR
 UPSTREAM_REVISION = "5e1f1b58e993645e765b64e10b6e9c7ff828b36f"
 UPSTREAM = f"PatrickTUM/UnCRtainTS@{UPSTREAM_REVISION}:model/src/learning/metrics.py"
 METRIC_REVISION = "uncloud-eval-1"
-TEST_PATCHES, TEST_SCENES = 7893, 10  # SEN12MS-CR paper; scripts/scenes.json
+TEST_PATCHES = 7893  # SEN12MS-CR paper
 
 SSIM_WINDOW, SSIM_SIGMA = 11, 1.5
 SSIM_C1, SSIM_C2 = 0.01 ** 2, 0.03 ** 2
@@ -249,19 +250,18 @@ def summarize(tables, meta):
 
 
 class PartialCSV:
-    """CSV written as <name>.partial and renamed on commit, so an interrupted run leaves no final-looking file."""
+    """Write to <name>.partial until the evaluator commits the finished files."""
 
-    def __init__(self, path, fields):
+    def __init__(self, path, fields, stack):
         self.path, self.temp = path, path.with_name(path.name + ".partial")
-        self.file = self.temp.open("w", newline="")
-        self.writer = csv.DictWriter(self.file, fields)
+        file = stack.enter_context(self.temp.open("w", newline=""))
+        self.writer = csv.DictWriter(file, fields)
         self.writer.writeheader()
 
     def write(self, row):
         self.writer.writerow({k: fmt(v) for k, v in row.items()})
 
     def commit(self):
-        self.file.close()
         self.temp.replace(self.path)
 
 
@@ -287,16 +287,20 @@ def print_split_counts(index):
 def run_metadata(args, ds, n_split, state):
     scenes = {scene_of(r) for r in ds.rows}
     n = len(ds.rows)
-    missing = sorted(config.SPLITS["test"] - scenes)
-    # Final: the whole test split of an index with every official test scene. A patch count that differs
-    # from the paper is still final but flagged; anything partial is a development run.
-    run_kind = "final" if args.split == "test" and args.limit is None and not missing else "development"
+    run_kind = "development"
     if args.split == "test":
         problems = []
+        expected = config.SPLITS["test"]
+        missing = sorted(expected - scenes)
+        extra = sorted(scenes - expected)
         if n != TEST_PATCHES:
             problems.append(f"{n} images, paper has {TEST_PATCHES}")
         if missing:
-            problems.append(f"{len(scenes)} of {TEST_SCENES} test scenes, missing {' '.join(missing)}")
+            problems.append(f"{len(expected) - len(missing)} of {len(expected)} test scenes, missing {' '.join(missing)}")
+        if extra:
+            problems.append(f"unexpected scenes: {' '.join(extra)}")
+        if args.limit is None:
+            run_kind = "needs_review" if problems else "final"
         check = "MISMATCH: " + "; ".join(problems) if problems else f"ok: {n} images, {len(scenes)} scenes"
     else:
         check = f"{args.split} split, not the benchmark"
@@ -341,14 +345,13 @@ def evaluate(args):
     existing = [args.out / name for name in OUTPUTS if (args.out / name).exists()]
     if existing and not args.overwrite:
         raise SystemExit(f"{args.out} already has {', '.join(p.name for p in existing)}; use a new --out or --overwrite")
-    for path in existing:
-        path.unlink()
 
-    baseline_csv = PartialCSV(args.out / OUTPUTS[0], BASELINE_FIELDS)
-    model_csv = PartialCSV(args.out / OUTPUTS[1], MODEL_FIELDS) if model else None
+    model_path = args.out / OUTPUTS[1]
     tables = {"baseline": []} | ({"raw": [], "faithful": []} if model else {})
     loader = DataLoader(ds, batch_size=args.batch_size, num_workers=args.workers, pin_memory=device.type == "cuda")
-    with torch.inference_mode():
+    with ExitStack() as stack, torch.inference_mode():
+        baseline_csv = PartialCSV(args.out / OUTPUTS[0], BASELINE_FIELDS, stack)
+        model_csv = PartialCSV(model_path, MODEL_FIELDS, stack) if model else None
         for batch in tqdm(loader, desc="evaluate", unit="batch"):
             cloudy = batch["cloudy"].to(device)
             if model:
@@ -377,13 +380,16 @@ def evaluate(args):
                     tables["raw"].append(info | s_raw)
                     tables["faithful"].append(info | s_f)
 
-    summary = PartialCSV(args.out / OUTPUTS[2], SUMMARY_FIELDS)
-    for row in summarize(tables, meta):
-        summary.write(row)
+        summary = PartialCSV(args.out / OUTPUTS[2], SUMMARY_FIELDS, stack)
+        for row in summarize(tables, meta):
+            summary.write(row)
+
     baseline_csv.commit()
     if model_csv:
         model_csv.commit()
     summary.commit()
+    if model_csv is None and args.overwrite:
+        model_path.unlink(missing_ok=True)
 
     print(f"{meta['run_kind']} run, {len(ds.rows)} images, {meta['n_scenes']} scenes: {meta['benchmark_check']}")
     for m, table in tables.items():

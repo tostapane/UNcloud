@@ -15,7 +15,7 @@ Starting values, to be adjusted after a short test run:
 |---|---|
 | Optimiser | AdamW, lr 2e-4, weight decay 0.01 |
 | Schedule | warm-up, then cosine decay; length set from measured speed (40–80 passes over the data) |
-| Batch / precision | 16–32, bf16, gradient clipping |
+| Batch / precision | Start at 8 patches with bf16 and gradient clipping. Try 16 and 32 on the training GPU. Choose by training patches/s and available memory. If throughput is similar, use the smaller batch. |
 | Weights | exponential moving average (decay 0.999) |
 | Checkpoints | every 30 min, with resume; best model picked on the validation split |
 

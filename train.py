@@ -212,11 +212,11 @@ def main():
     parser.add_argument("--index", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True, help="checkpoint directory on persistent storage")
     parser.add_argument("--hours", type=float, default=18, help="training hours excluding validation")
-    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--batch-size", type=int, default=8, help="patches per training batch (default: %(default)s)")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--resume", action="store_true", help="continue latest.pt with its saved budget and batch size")
     parser.add_argument("--model-args", type=json.loads, default={},
-                        help='UNet keyword arguments as JSON, e.g. \'{"width": 32}\' (saved in the checkpoints)')
+                        help='UNet keyword arguments as JSON, e.g. \'{"widths": [32, 64, 128, 256, 256]}\' (saved in the checkpoints)')
     args = parser.parse_args()
     if not math.isfinite(args.hours) or args.hours <= 0 or args.batch_size < 1 or args.workers < 0:
         parser.error("hours and batch size must be positive, and workers must be nonnegative")
