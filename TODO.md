@@ -31,10 +31,10 @@
 - [ ] Pick the final model on the validation split
 
 ### Inference
-- [ ] Raw output: `cloudy + correction`, clamped to [0, 1]
-- [ ] Faithful output: `(1 − mask) × cloudy + mask × raw`, so clear pixels pass through
+- [x] Raw output: `cloudy + correction`, clamped to [0, 1]
+- [x] Faithful output: `(1 − mask) × cloudy + mask × raw`, so clear pixels pass through
 - [ ] Ship the mask as a third output
-- [ ] Average predictions over the eight flips and rotations
+- [x] Average predictions over the eight flips and rotations
 
 ## Data decisions
 
@@ -79,11 +79,11 @@
 - [ ] Copy the data to the GPU pod's local NVMe before training
 
 ### Evaluation
-- [ ] Official metrics code, all 13 bands on the [0, 1] scale: PSNR, SSIM, SAM, MAE
-- [ ] Headline numbers computed the official way, with invalid pixels included; report the numbers with invalid pixels excluded next to them
-- [ ] Report both the raw and the faithful output
-- [ ] Results by coverage in five 20% bins
-- [ ] Results on cloudy versus clear pixels
-- [ ] NDVI error as the downstream measure
-- [ ] Zero-training baseline: cloudy input as output
+- [x] Official metrics code, all 13 bands on the [0, 1] scale: PSNR, SSIM, SAM, MAE
+- [x] Headline numbers computed the official way, with invalid pixels included; report the numbers with invalid pixels excluded next to them
+- [x] Report both the raw and the faithful output
+- [x] Results by coverage in five 20% bins
+- [x] Results on cloudy versus clear pixels
+- [x] NDVI error as the downstream measure
+- [x] Zero-training baseline: cloudy input as output
 - [ ] Compare against the published numbers on the benchmark page

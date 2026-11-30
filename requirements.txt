@@ -147,7 +147,9 @@ oauthlib==4.0.1
     #   requests-oauthlib
     #   sentinelhub
 opencv-python-headless==5.0.0.93
-    # via s2cloudless
+    # via
+    #   s2cloudless
+    #   uncloud
 packaging==26.3
     # via
     #   marshmallow

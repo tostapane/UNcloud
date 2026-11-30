@@ -10,6 +10,7 @@ dependencies = [
     "torch",
     "tqdm",
     "matplotlib",
+    "opencv-python-headless>=5.0.0.93",
 ]
 
 [tool.uv]
