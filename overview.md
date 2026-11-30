@@ -47,9 +47,9 @@ Three design choices:
 
 - **It predicts a correction, not a whole image.** Output = cloudy input + correction. At the start of training the correction is zero, so the model begins by copying the input and only learns what to change. This trick is also used by DSen2-CR and GLF-CR.
 - **Two outputs.** Head 1 is the 13-band correction. Head 2 is a one-channel cloud map.
-- **Attention at the two smallest sizes** (32 × 32 and 16 × 16). It lets every part of the image look at every other part, which helps fill large cloud holes.
+- **Attention at the smallest size** (16 × 16). It lets every part of the image look at every other part, which helps fill large cloud holes.
 
-**Size: about 65 million parameters.** This is an estimate; we'll get the exact number once `model.py` is written. For comparison, DSen2-CR has about 19 million.
+**Size: about 11.4 million parameters** (11,381,198, counted from `model.py`). For comparison, DSen2-CR has about 19 million.
 
 ## The losses: what the model is trained to minimise
 

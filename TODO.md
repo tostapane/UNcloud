@@ -4,10 +4,10 @@
 
 ### Backbone
 - [ ] U-Net trained from scratch, five resolution levels: 256 → 128 → 64 → 32 → 16
-- [ ] Widths 64 / 128 / 256 / 512 / 512, two residual blocks per level on the way down and on the way up
+- [ ] Widths 32 / 64 / 128 / 256 / 256; encoder 1 / 1 / 2 / 2 / 2 residual blocks; decoder 2 blocks at 32 and 64 px, 1 at 128 and 256 px
 - [ ] Residual block: GroupNorm → SiLU → 3×3 convolution, twice, with a skip connection (no BatchNorm)
-- [ ] Self-attention at the 32×32 and 16×16 levels
-- [ ] Check the parameter count (about 65M, estimated)
+- [ ] One self-attention block at the 16×16 bottleneck
+- [ ] Check the parameter count (11,381,198, about 11.4M)
 
 ### Input and outputs
 - [ ] Input of 15 channels: 2 radar + 13 cloudy optical, concatenated
