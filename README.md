@@ -58,7 +58,21 @@ from dataset import SEN12MSCR
 train = SEN12MSCR("<derived>/index.csv", root="<raw>", split="train", augment=True)
 ```
 
-## Evaluation
+## Training and final evaluation
+
+Keep the input data and the run directory on a persistent volume.
+
+```bash
+uv run python train.py --root /volume/raw --index /volume/derived/index.csv \
+    --out /volume/run1 --final-eval
+```
+
+The run folder gets `best.pt`, `latest.pt`, `log.csv`, the index snapshot, and `run.json` with the run settings.
+When training finishes, the command evaluates `best.pt` and writes the test CSVs and `examples.png` under `test/`.
+Final evaluation adds to the training wall time. If the run is interrupted, repeat the command with `--resume`.
+If training already finished, this refreshes the test outputs from the saved weights.
+
+## Standalone evaluation
 
 ```bash
 uv run python scripts/fetch_upstream_metrics.py      # official metric code into .cache/, for the comparison test

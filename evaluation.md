@@ -35,7 +35,7 @@ print(r['run_kind'], r['n_evaluated'], r['n_scenes'], r['benchmark_check'])"
 
 `run_kind` is `final` for an unlimited test run with 7,893 unique images and exactly the 10 official test scenes. An unlimited test run with a different count or scene set is marked `needs_review`. The `benchmark_check` column describes the mismatch. Limited runs and runs on training or validation data are marked `development`.
 
-Use `--overwrite` to replace an earlier set of CSVs. The evaluator stages the new files while scoring and publishes them after the summary is complete.
+Use `--overwrite` to replace the CSVs and example sheet from an earlier run. The evaluator stages the new files while scoring and publishes them after the summary is complete.
 
 Not yet run on real data: the baseline and the trained-checkpoint evaluation.
 
@@ -44,6 +44,7 @@ Not yet run on real data: the baseline and the trained-checkpoint evaluation.
 - `baseline_per_image.csv`: one row per image, scoring the cloudy input.
 - `model_per_image.csv` (with `--checkpoint`): same ids and order; headline columns score the raw output, `*_f` columns the faithful output, `pred_cloud_frac` is the mean predicted cloud probability.
 - `summary.csv`: one row per method × group × metric, with the run metadata on every row.
+- `examples.png` (with `--examples` or training via `--final-eval`): one example per populated coverage bin and the three lowest raw PSNR cases, with input, reconstruction, target and cloud maps.
 
 Per-image columns: `id`, `split`, `season`, `coverage` (copied from `index.csv`), the metrics below, pixel counts `n_valid_px`, `n_cloudy_px`, `n_clear_px`, `cloudy_px_frac` and `scene`. Undefined values are `nan`, perfect PSNR is `inf`.
 

@@ -1,7 +1,7 @@
 """Train UNcloud. model.UNet()(x) returns (13-band correction, 1-channel cloud logits).
 
-    python train.py --root data/raw --index data/derived/index.csv --out /volume/run1
-    python train.py --root data/raw --index data/derived/index.csv --out /volume/run1 --resume
+    python train.py --root data/raw --index data/derived/index.csv --out /volume/run1 --final-eval
+    python train.py --root data/raw --index data/derived/index.csv --out /volume/run1 --final-eval --resume
 
 Put --out on persistent storage. best.pt contains the selected EMA model's state_dict
 under "model" and the UNet keyword arguments under "model_args" (rebuild with UNet(**model_args)).
@@ -15,6 +15,9 @@ import hashlib
 import json
 import math
 import os
+import shutil
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -107,6 +110,29 @@ def atomic_save(state, path):
     temp.replace(path)
 
 
+def save_run_info(args, device, batch_size, budget):
+    path = args.out / "run.json"
+    if args.resume and path.exists():
+        return
+    try:
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent,
+            stderr=subprocess.DEVNULL, text=True,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        revision = None
+    snapshot = args.out / "index.snapshot.csv"
+    shutil.copyfile(args.index, snapshot.with_suffix(".tmp"))
+    snapshot.with_suffix(".tmp").replace(snapshot)
+    info = dict(command=sys.argv, git_commit=revision, torch_version=torch.__version__,
+                device=torch.cuda.get_device_name(device) if device.type == "cuda" else str(device),
+                root=str(args.root.resolve()), index=str(args.index.resolve()), hours=budget / 3600,
+                batch_size=batch_size, workers=args.workers, model_args=args.model_args)
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(info, indent=2) + "\n")
+    temp.replace(path)
+
+
 def train(model, args):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     train_set = SEN12MSCR(args.index, args.root, "train", augment=True)
@@ -147,6 +173,9 @@ def train(model, args):
         del state
         if best.exists():
             best_score = torch.load(best, map_location="cpu", weights_only=True)["val_psnr"]
+
+    if getattr(args, "final_eval", False):
+        save_run_info(args, device, batch_size, budget)
 
     def save_latest():
         atomic_save(dict(model=model.state_dict(), ema=ema.state_dict(),
@@ -215,11 +244,20 @@ def main():
     parser.add_argument("--batch-size", type=int, default=8, help="patches per training batch (default: %(default)s)")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--resume", action="store_true", help="continue latest.pt with its saved budget and batch size")
+    parser.add_argument("--final-eval", action="store_true", help="score best.pt on the test split and save examples under --out")
     parser.add_argument("--model-args", type=json.loads, default={},
                         help='UNet keyword arguments as JSON, e.g. \'{"widths": [32, 64, 128, 256, 256]}\' (saved in the checkpoints)')
     args = parser.parse_args()
     if not math.isfinite(args.hours) or args.hours <= 0 or args.batch_size < 1 or args.workers < 0:
         parser.error("hours and batch size must be positive, and workers must be nonnegative")
+
+    if args.final_eval:
+        from evaluate import TEST_PATCHES, main as evaluate_test, split_counts
+
+        n_test, n_scenes = split_counts(args.index)["test"]
+        if n_test == 0:
+            parser.error("--final-eval needs test samples in the index")
+        print(f"Test split: {n_test} images, {n_scenes} scenes (expected {TEST_PATCHES} images, 10 scenes)", flush=True)
 
     try:
         from model import UNet
@@ -228,6 +266,12 @@ def main():
             raise
         parser.exit(2, "Training needs model.py with UNet() returning (correction, cloud_logits)\n")
     train(UNet(**args.model_args), args)
+    if args.final_eval:
+        evaluate_test([
+            "--root", str(args.root), "--index", str(args.index), "--out", str(args.out / "test"),
+            "--checkpoint", str(args.out / "best.pt"), "--tta", "--examples", "--overwrite",
+            "--batch-size", str(min(args.batch_size, 8)), "--workers", str(args.workers),
+        ])
 
 
 if __name__ == "__main__":

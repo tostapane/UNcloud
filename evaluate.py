@@ -59,6 +59,7 @@ META_FIELDS = ["run_kind", "benchmark_check", "split", "n_split", "limit", "n_ev
 SUMMARY_FIELDS = ["method", "group_by", "group", "metric", "mean", "n", "n_nan", "n_inf", "n_images",
                   "paired_mean", "paired_n"] + META_FIELDS
 OUTPUTS = ["baseline_per_image.csv", "model_per_image.csv", "summary.csv"]
+EXAMPLES = "examples.png"
 
 # Eight views: k quarter turns, then an optional left-right flip
 VIEWS = [(k, flip) for flip in (False, True) for k in range(4)]
@@ -320,6 +321,42 @@ def run_metadata(args, ds, n_split, state):
     )
 
 
+def save_examples(path, ds, model, scores, device, args):
+    from matplotlib.figure import Figure
+
+    # Show a typical coverage in each populated bin, then the three lowest raw PSNRs
+    groups = {name: [] for name in COVERAGE_BINS}
+    for row in sorted(scores, key=lambda row: float(row["coverage"])):
+        groups[coverage_bin(float(row["coverage"]))].append(row)
+    examples = [(name, rows[len(rows) // 2]) for name, rows in groups.items() if rows]
+    ranked = sorted((row for row in scores if not math.isnan(row["psnr"])), key=lambda row: row["psnr"])
+    examples += [("Lowest PSNR", row) for row in ranked[:3]]
+
+    titles = ("Radar VV", "Cloudy", "Raw", "Cloud-weighted", "Clear target", "s2cloudless", "Predicted cloud")
+    figure = Figure(figsize=(14, 2.5 * len(examples)), layout="constrained")
+    grid = figure.add_gridspec(2 * len(examples), len(titles), height_ratios=[1, 0.12] * len(examples))
+    positions = {row["id"]: i for i, row in enumerate(ds.rows)}
+    for i, (label, row) in enumerate(examples):
+        panels = [figure.add_subplot(grid[2 * i, j]) for j in range(len(titles))]
+        sample = ds[positions[row["id"]]]
+        cloudy, radar = sample["cloudy"][None].to(device), sample["radar"][None].to(device)
+        raw, prob, blend = predict(model, cloudy, radar, args.tta, args.bf16)
+        panels[0].imshow(sample["radar"][0].numpy(), cmap="gray", vmin=0, vmax=1)
+        for ax, image in zip(panels[1:5], (sample["cloudy"], raw[0], blend[0], sample["clear"])):
+            rgb = image[config.RGB].cpu().permute(1, 2, 0).clamp(0, 0.3) / 0.3
+            ax.imshow(rgb.numpy())
+        panels[5].imshow(sample["cloud_prob"][0].numpy(), cmap="gray", vmin=0, vmax=1)
+        panels[6].imshow(prob[0, 0].cpu().numpy(), cmap="gray", vmin=0, vmax=1)
+        for ax, title in zip(panels, titles):
+            ax.set_title(title)
+            ax.set_axis_off()
+        caption = f"{label} | {row['id']} | {float(row['coverage']):.0%} cloud | {row['psnr']:.2f} dB"
+        caption_ax = figure.add_subplot(grid[2 * i + 1, :])
+        caption_ax.set_axis_off()
+        caption_ax.text(0, 0.5, caption, va="center", fontsize=9)
+    figure.savefig(path, format="png", dpi=125)
+
+
 def evaluate(args):
     ds = SEN12MSCR(args.index, args.root, args.split)
     n_split = len(ds)
@@ -342,11 +379,14 @@ def evaluate(args):
         print(f"WARNING: {meta['benchmark_check']}. Investigate before comparing with published numbers.")
 
     args.out.mkdir(parents=True, exist_ok=True)
-    existing = [args.out / name for name in OUTPUTS if (args.out / name).exists()]
+    existing = [args.out / name for name in (*OUTPUTS, EXAMPLES) if (args.out / name).exists()]
     if existing and not args.overwrite:
         raise SystemExit(f"{args.out} already has {', '.join(p.name for p in existing)}; use a new --out or --overwrite")
 
     model_path = args.out / OUTPUTS[1]
+    examples_path = args.out / EXAMPLES
+    examples_temp = examples_path.with_suffix(".partial")
+    include_examples = model is not None and getattr(args, "examples", False)
     tables = {"baseline": []} | ({"raw": [], "faithful": []} if model else {})
     loader = DataLoader(ds, batch_size=args.batch_size, num_workers=args.workers, pin_memory=device.type == "cuda")
     with ExitStack() as stack, torch.inference_mode():
@@ -383,19 +423,27 @@ def evaluate(args):
         summary = PartialCSV(args.out / OUTPUTS[2], SUMMARY_FIELDS, stack)
         for row in summarize(tables, meta):
             summary.write(row)
+        if include_examples:
+            save_examples(examples_temp, ds, model, tables["raw"], device, args)
 
     baseline_csv.commit()
     if model_csv:
         model_csv.commit()
-    summary.commit()
     if model_csv is None and args.overwrite:
         model_path.unlink(missing_ok=True)
+    if include_examples:
+        examples_temp.replace(examples_path)
+    elif args.overwrite:
+        examples_path.unlink(missing_ok=True)
+    summary.commit()
 
     print(f"{meta['run_kind']} run, {len(ds.rows)} images, {meta['n_scenes']} scenes: {meta['benchmark_check']}")
     for m, table in tables.items():
         means = {k: mean([r[k] for r in table if not math.isnan(r[k])]) for k in METRICS}
         print(f"  {m:9s} " + "  ".join(f"{k}={v:.4f}" for k, v in means.items()))
     print(f"Wrote {', '.join(str(args.out / n) for n in OUTPUTS if (args.out / n).exists())}")
+    if include_examples:
+        print(f"Wrote {examples_path}")
     return tables, meta
 
 
@@ -408,6 +456,7 @@ def main(argv=None):
     parser.add_argument("--checkpoint", type=Path, help="best.pt from train.py (needs model.py); omit for the baseline only")
     parser.add_argument("--tta", action="store_true", help="average the model over eight flips and rotations")
     parser.add_argument("--bf16", action="store_true", help="run the model under bf16 autocast (as train.py on CUDA)")
+    parser.add_argument("--examples", action="store_true", help="save an example and failure sheet as examples.png")
     parser.add_argument("--limit", type=int, help="first N images of the split (development runs)")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--workers", type=int, default=4)
@@ -422,8 +471,8 @@ def main(argv=None):
         parser.error("--root and --out are required unless --list-splits")
     if args.batch_size < 1 or args.workers < 0 or (args.limit is not None and args.limit < 1):
         parser.error("batch size and limit must be positive, workers nonnegative")
-    if (args.tta or args.bf16) and not args.checkpoint:
-        parser.error("--tta and --bf16 need --checkpoint")
+    if (args.tta or args.bf16 or args.examples) and not args.checkpoint:
+        parser.error("--tta, --bf16 and --examples need --checkpoint")
     return evaluate(args)
 
 

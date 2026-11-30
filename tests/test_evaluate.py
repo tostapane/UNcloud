@@ -549,6 +549,45 @@ def test_paired_means_use_common_ids():
         ev.summarize({"baseline": rows([1.0]), "raw": rows([1.0, 2.0])}, {})
 
 
+def test_training_finishes_test_outputs_on_resume(stub, tmp_path, monkeypatch):
+    import train
+
+    images = [
+        sample("ROIs1158_spring", 1, 1, split="train"),
+        sample("ROIs1158_spring", 6, 1, split="val"),
+        sample("ROIs1158_spring", 106, 1),
+    ]
+    root, index = make_index(tmp_path, images)
+    out = tmp_path / "run"
+    argv = ["train.py", "--root", str(root), "--index", str(index), "--out", str(out),
+            "--hours", "0.000001", "--workers", "0", "--final-eval"]
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(sys, "argv", argv)
+
+    def interrupted(*args):
+        raise OSError("interrupted during evaluation")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ev, "save_examples", interrupted)
+        with pytest.raises(OSError, match="interrupted during evaluation"):
+            train.main()
+    completed = torch.load(out / "latest.pt", weights_only=True)
+    assert completed["elapsed_seconds"] >= completed["budget_seconds"] and completed["next_sample"] == 0
+    assert (out / "run.json").is_file()
+    assert (out / "index.snapshot.csv").read_bytes() == index.read_bytes()
+    assert not (out / "test/summary.csv").exists()
+    log = (out / "log.csv").read_bytes()
+
+    monkeypatch.setattr(sys, "argv", [*argv, "--resume"])
+    monkeypatch.setattr(train, "forward_pass", interrupted)
+    train.main()
+    summary = read_csv(out / "test/summary.csv")
+    assert {row["method"] for row in summary} == {"baseline", "raw", "faithful"}
+    assert summary[0]["checkpoint_sha256"] == ev.sha256(out / "best.pt")
+    assert (out / "test/examples.png").read_bytes().startswith(b"\x89PNG")
+    assert (out / "log.csv").read_bytes() == log
+
+
 def test_empty_split_limit_and_overwrite(tmp_path, capsys):
     images = [sample("ROIs1158_spring", 1, p, split="train", seed=p) for p in range(3)]
     root, index = make_index(tmp_path, images)
