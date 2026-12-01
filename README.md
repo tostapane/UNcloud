@@ -7,6 +7,7 @@ Cloud removal on SEN12MS-CR: a U-Net that takes a cloudy Sentinel-2 image plus S
 - `data.md`: data model (files, scaling, validity, split)
 - `TODO.md`: architecture and data decisions
 - `evaluation.md`: metrics, per-image CSVs and summary written by `evaluate.py`
+- [`results.md`](results.md) — Run 1 results and the plan for report data and plots
 - `config.py`: shared constants
 
 ## Setup

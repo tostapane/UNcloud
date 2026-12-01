@@ -4,3 +4,6 @@ __pycache__/
 data/
 checkpoints/
 .cache/
+runs/
+/eval.tar
+/run1.tar
