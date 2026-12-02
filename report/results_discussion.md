@@ -5,7 +5,7 @@ Figures: `results/run1/training.png`, `results/run1/psnr_by_coverage.png`, `resu
 
 ## Setup in one paragraph
 
-We trained the radar-guided U-Net for 18 hours on one NVIDIA A40 (batch 16, 61 epochs) and kept the EMA weights with the best validation PSNR, from epoch 17. We scored it on the 10 official test scenes with eight-view test-time augmentation and the UnCRtainTS metric code. Our index has 7,899 test patches where the dataset paper lists 7,893, so the counts differ by 6 patches (0.08%). We report two outputs. The **raw reconstruction** is the model's full prediction. The **cloud-weighted reconstruction** keeps the input pixels wherever the model's cloud map says "clear". As a no-model baseline we score the cloudy input itself.
+We trained the radar-guided U-Net for 18 hours on one NVIDIA A40 (batch 16, 61 epochs) and kept the EMA weights with the best validation PSNR, from epoch 17. We scored it on the 10 official test scenes with eight-view test-time augmentation and the UnCRtainTS metric code. Our index has 7,899 test patches where the dataset paper lists 7,893, so the counts differ by 6 patches (0.08%). We report two outputs. The **raw reconstruction** is the model's full prediction. The **cloud-weighted reconstruction** weights the raw prediction by the predicted cloud probability at each pixel and the cloudy input by the remaining weight. As a no-model baseline we score the cloudy input itself.
 
 ## Main result
 
@@ -19,7 +19,7 @@ We trained the radar-guided U-Net for 18 hours on one NVIDIA A40 (batch 16, 61 e
 | UnCRtainTS L2* | 28.90 | 0.880 | 0.027 | 8.32 |
 | ACA-Net* | 29.78 | 0.896 | 0.025 | 7.77 |
 
-\* Published values from the [SEN12MS-CR benchmark](https://patricktum.github.io/cloud_removal/sen12mscr/), shown for reference only. Those methods use the same test scenes but other loaders and an earlier dataset version, so these are not like-for-like comparisons. The full table is in `tables.md`.
+\* Published scores are reference values. DSen2-CR's published split file lists the same 10 test scenes as ours. Its paper used an earlier version of the dataset, before reprocessing to UTM. [DSen2-CR dataset notes](https://github.com/ameraner/dsen2-cr#dataset) · [Benchmark](https://patricktum.github.io/cloud_removal/sen12mscr/) · [Full table](../results/run1/tables.md)
 
 The raw reconstruction adds **11.1 dB** over the cloudy input and cuts MAE by a factor of 4.3. It beats the cloudy input on 7,858 of 7,899 patches (99.5%). The proposal set two goals: beat Simulation-Fusion GAN (24.73 dB) and reach DSen2-CR (27.76 dB). On the reference numbers we clear both, by 4.5 dB and 1.5 dB. We also land between UnCRtainTS and ACA-Net on all four metrics. The recent diffusion and transformer models (31.8–33.4 dB) remain well ahead.
 
@@ -48,7 +48,7 @@ Spring has half the test patches and sits below the overall mean, mostly because
 
 ## Why the cloud-weighted output is worse
 
-We expected that keeping clear pixels untouched would help. In practice it costs 1.9 dB overall, and it beats raw on only 868 patches (11%). The diagnostics show why:
+We expected the blend to improve reconstruction in clear areas. It scores 1.9 dB below raw overall and beats raw on only 868 patches (11%).
 
 | Output | MAE on cloudy px | MAE on clear px | NDVI MAE |
 |---|---|---|---|
@@ -56,7 +56,7 @@ We expected that keeping clear pixels untouched would help. In practice it costs
 | Raw | 0.0282 | 0.0246 | 0.1193 |
 | Cloud-weighted | 0.0328 | 0.0337 | 0.1207 |
 
-Even pixels that s2cloudless calls clear differ from the target (MAE 0.040). The cloudy and clear images were taken on different dates, so thin haze, lighting and changes on the ground all separate them. The model corrects these differences too, and passing the input through brings them back. The cloud map also limits the blend. It is learned from s2cloudless, which works on a coarse grid, so the blend shows blocky edges (visible in the 80–100% example of `examples.png`). The gap shrinks as cover rises (3.2 dB at 0–20%, 0.6 dB at 80–100%), because more of the image comes from the model either way. The cloud-weighted output is still useful when untouched clear pixels matter more than average error, but raw is our headline number.
+Even pixels that s2cloudless labels clear differ from the target (input MAE 0.0403). The raw prediction reduces that error to 0.0246. Blending the input back in raises it to 0.0337. The 80–100% example in `examples.png` shows blocky edges. Upsampling the 60 m Sentinel-2 bands used by s2cloudless may contribute to that pattern. The PSNR gap between raw and blended output shrinks from 3.2 dB at 0–20% cover to 0.6 dB at 80–100% cover.
 
 ## Training and checkpoint choice (`training.png`)
 
@@ -72,11 +72,11 @@ The later checkpoints lose 0.05–0.07 dB of PSNR but gain SSIM and SAM. Choosin
 
 ## Failure cases (`examples.png`, last three rows)
 
-Only 41 patches get worse than the cloudy input, and 25 of them come from one scene, spring scene 44. It also holds the three lowest-PSNR patches (17.3–17.4 dB). In these patches the cloudy image shows green, partly flooded fields, while the clear target shows the same fields as bare brown soil. The ground changed between the two dates. The model reconstructs the scene as it looked under the clouds, which is arguably right, but the metric compares against the later date. Most other regressions have almost no cloud (34 of 41 are below 30% cover). For those the input is already close to the target, so a small correction error can make it worse. These are limits of the benchmark (one target date) more than errors in cloud removal.
+Raw PSNR falls below the cloudy input on 41 patches. Of those, 25 come from spring scene 44 and 34 have less than 30% cloud cover. Scene 44 also contains the three lowest raw scores (17.3–17.4 dB). The cloudy images show green fields where the clear targets show brown soil. A change in field conditions between acquisitions could explain some of the error. The clear target shows the fields only on its acquisition date.
 
 ## Limitations
 
-- A single training run with one seed, so we have no error bars. The checkpoint comparison suggests differences under about 0.1 dB are noise.
-- The test set has 7,899 patches, not the paper's 7,893, and the published methods used an earlier dataset version. The comparison with them is indicative only.
+- We trained once with one seed. Estimating run-to-run variation would require additional runs.
+- Our test set contains 7,899 patches. The dataset paper lists 7,893.
 - We have no shadow mask. Cloud shadows count as "clear" in the cloud-weighted output and in the cloudy/clear pixel split.
 - Validation picks the checkpoint by PSNR alone (see above).

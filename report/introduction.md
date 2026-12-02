@@ -22,20 +22,20 @@ Early approaches used conditional GANs to translate radar, or radar plus cloudy 
 
 ## Our approach and goals
 
-We train a **radar-guided residual U-Net** from scratch, with about 11.4 million parameters (DSen2-CR has about 19 million). Three design choices shape it:
+We train a **radar-guided residual U-Net** from scratch, with about 11.4 million parameters (DSen2-CR has about 18.9 million: 16 residual blocks of 256 channels in the authors' implementation, github.com/ameraner/dsen2-cr). Three design choices shape it:
 
 - It predicts a **correction** to the cloudy image instead of a whole new image, as DSen2-CR and GLF-CR do. Its last layer starts at zero, so training begins from "copy the input".
 - A **self-attention** block at the smallest resolution lets the model use context from across the patch to fill large cloud gaps.
-- A second output predicts a **cloud map**, trained against masks from the s2cloudless detector. At test time the map can blend the prediction with the input, keeping the original pixels wherever the model sees no cloud.
+- A second output predicts a **cloud map**, trained against masks from the s2cloudless detector. At test time the blend gives the cloudy input more weight where predicted cloud probability is low.
 
 Our proposal set two goals: beat Simulation-Fusion GAN (24.73 dB) and reach DSen2-CR (27.76 dB).
 
 ## Contributions
 
 - A compact model that reaches **29.25 dB PSNR** on the official test scenes after 18 hours on a single GPU. That clears both proposal goals on the published reference numbers.
-- A **leak-free data split**. The official loader matches scene names by substring, which puts 6 test and 3 validation scenes into training. We match exact names, which gives the same 10 test scenes DSen2-CR used.
+- A **leak-free data split**. The official loader matches scene names by substring, which puts 6 test and 3 validation scenes into training. We match exact names. Our 10 test scenes are the same as in DSen2-CR's published split file.
 - An **evaluation** that reimplements the benchmark's official metrics, checked against the original code. We report results overall, by cloud cover and by season, alongside a no-model baseline.
-- An **analysis** of where the model helps and fails. This includes why keeping "clear" input pixels lowers the scores, and why the worst test cases come from land-cover change between acquisition dates.
+- An **analysis** of how cloud weighting affects reconstruction and how changes between acquisitions may contribute to errors in the lowest-scoring patches.
 
 ## Outline
 

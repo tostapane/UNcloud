@@ -92,7 +92,6 @@ def psnr_by_coverage(results, out):
     ax.set_xlabel("Cloud coverage (s2cloudless)")
     ax.set_ylabel("Mean PSNR (dB)")
     ax.set_title("Test PSNR by cloud coverage", loc="left")
-    ax.legend(loc="lower left", frameon=False)
     fig.savefig(out / "psnr_by_coverage.png", dpi=200)
     plt.close(fig)
 
