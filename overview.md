@@ -9,7 +9,7 @@ s2cloudless is a small, freely available cloud detector made for Sentinel-2. Giv
 We use those masks for three things:
 
 1. **Teaching the model where the clouds are.** The model has a second output that predicts a cloud map, and the s2cloudless masks are its training target.
-2. **Leaving clear pixels untouched.** At test time, the model's own predicted cloud map decides where to use the prediction and where to keep the original pixels. Where there's no cloud, the output is exactly the input, so the model can't damage parts of the image that were fine.
+2. **A second, cloud-weighted output.** At test time, the model's own predicted cloud map blends its prediction with the cloudy input: mostly the prediction where it sees cloud, mostly the input where it doesn't. We expected this to help; it scores lower than the raw prediction (see below).
 3. **Reporting results by cloud cover**, as promised in the proposal. Each image gets a coverage percentage, so we can report results separately for images 0–20% cloudy, 20–40%, and so on, and compare cloudy pixels against clear ones.
 
 s2cloudless is **not** an input to the model. It is only used as a training label and for evaluation.
@@ -29,11 +29,11 @@ All values are scaled to the range 0–1. During training, each patch is randoml
 
 **How much data:** about 122,000 patches across 175 locations worldwide, all four seasons:
 
-- about 107,000 for training;
-- about 7,000 for validation (choosing the best checkpoint);
-- 7,893 for the official test.
+- 107,143 for training (155 locations);
+- 7,176 for validation (10 locations, used to choose the best checkpoint);
+- 7,899 for the official test (10 locations). The dataset paper lists 7,893; the difference is 6 patches.
 
-The exact numbers come out of `build_index`. Test and validation locations are geographically separate from training ones.
+The counts come out of `build_index`. Test and validation locations are geographically separate from training ones.
 
 ## The model and its size
 
@@ -70,9 +70,11 @@ Pixels with no valid data are left out of both losses, so the model isn't traine
 ## What we get out at test time
 
 1. **Raw prediction:** the model's full clear image.
-2. **Faithful prediction:** the raw prediction where the model thinks there is cloud, the original pixels everywhere else.
+2. **Cloud-weighted prediction:** at each pixel, the raw prediction weighted by the predicted cloud probability, plus the cloudy input weighted by the rest.
 3. **Cloud map:** the model's own cloud estimate.
 
 Each test image is predicted 8 times (flipped and rotated) and the results are averaged, which makes the output slightly more accurate at no training cost.
+
+**The raw prediction is our result** (29.25 dB PSNR). The cloud-weighted one scores 27.33 dB: even pixels s2cloudless calls clear differ from the target (the two photos are from different dates, and cloud shadows are not masked), and the raw prediction corrects them while the blend puts the error back.
 
 All of these are scored with the benchmark's metrics (PSNR, SSIM, SAM, MAE) on the official test set. The comparison points are a "do nothing" baseline (the cloudy image itself) and the published numbers for Simulation-Fusion GAN (PSNR 24.73) and DSen2-CR (27.76).

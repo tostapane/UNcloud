@@ -84,4 +84,4 @@ Groups: `all`, each season, and coverage bins `[0.0,0.2)` … `[0.8,1.0]`. Means
 
 ## Comparison with published numbers
 
-Published results (DSen2-CR 27.76 dB, Simulation-Fusion GAN 24.73 dB) use the same test scenes but an earlier dataset version (see `data.md`). Running the published UnCRtainTS weights is optional (`TEAM.md`) and not implemented.
+Published results (DSen2-CR 27.76 dB, Simulation-Fusion GAN 24.73 dB) use the same test scenes but an earlier dataset version (see `data.md`). Running the published UnCRtainTS weights is not implemented.

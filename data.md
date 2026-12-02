@@ -79,7 +79,6 @@ The official scene lists, matched by exact folder name: 155 training scenes, 10 
 - DSen2-CR's published split uses exactly the same 10 test scenes (with no leak), so its benchmark numbers are on our test scenes. It was made on an earlier version of the dataset, so patch counts differ slightly.
 - Full runs require exactly the 175 scenes in `scripts/scenes.json`. Patches missing a modality are left out and listed in `missing_triplets.csv`.
 - Check: the SEN12MS-CR paper gives 7,893 test patches; the summary warns if ours differs.
-- The original local slice is unpaired (radar/clear scene 1, cloudy scene 15). `prepare_slice.py` makes a matched one from the full download.
 
 ## Model interface
 

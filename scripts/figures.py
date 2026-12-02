@@ -1,4 +1,4 @@
-"""Report figures for one run, from results.json (scripts/results.py) and log.csv. See results.md.
+"""Report figures for one run, from results.json (scripts/results.py) and log.csv.
 
     uv run python scripts/figures.py --run results/run1
 

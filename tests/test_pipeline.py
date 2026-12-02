@@ -174,40 +174,20 @@ def test_preflight(tmp_path, monkeypatch, capsys):
     assert "WARNING: 0 test samples" in capsys.readouterr().out
 
 
-def test_slice_creation_and_crs_validation(tmp_path):
+def test_crs_validation(tmp_path):
     import build_index as bi
-    from prepare_slice import prepare
-    from check_slice import matched_files
-    root, sliced = tmp_path / "raw", tmp_path / "slice"
+    root = tmp_path / "raw"
     make_fake(root)
-    with pytest.raises(ValueError, match="incomplete triplets"):
-        matched_files(root)
-    assert prepare(root, sliced, samples=4, scenes=3) == 4
-    assert [len(paths) for paths in matched_files(sliced)] == [4, 4, 4]
-    assert [len(items) for items in bi.inventory(sliced)[0].values()] == [2, 1, 1]
-    # Keep selecting after the shortest scene is exhausted
-    uneven = tmp_path / "uneven-slice"
-    assert prepare(root, uneven, samples=7, scenes=3) == 7
-    assert [len(items) for items in bi.inventory(uneven)[0].values()] == [4, 2, 1]
-    rows = build(sliced, tmp_path / "derived", workers=1, allow_partial=True)
-    assert len(rows) == 4
-    scene, items = next(iter(bi.inventory(sliced)[0].items()))
-    with rasterio.open(sliced / items[0][3], "r+") as f:
+    scene, items = next(iter(bi.inventory(root)[0].items()))
+    with rasterio.open(root / items[0][3], "r+") as f:
         f.crs = "EPSG:32637"  # same transform, different hemisphere
     with pytest.raises(ValueError, match="CRS/transform"):
-        matched_files(sliced)
-    with pytest.raises(ValueError, match="CRS/transform"):
-        bi.process_scene(sliced, tmp_path / "bad", scene, items)
+        bi.process_scene(root, tmp_path / "bad", scene, items)
 
 
-def test_optical_only_orphans_and_empty_slice(tmp_path):
+def test_optical_only_orphans(tmp_path):
     from build_index import inventory
-    from check_slice import matched_files
-    with pytest.raises(ValueError, match="no complete triplets"):
-        matched_files(tmp_path)
     write(tmp_path / "ROIs1158_spring_s2_cloudy/s2_cloudy_15/ROIs1158_spring_s2_cloudy_15_p100.tif",
           np.ones((13, P, P), dtype=np.uint16), 0)
     scenes, missing = inventory(tmp_path)
     assert missing[0]["missing_modalities"] == "s1;s2"
-    with pytest.raises(ValueError, match="incomplete triplets"):
-        matched_files(tmp_path)

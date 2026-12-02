@@ -3,11 +3,9 @@
 Cloud removal on SEN12MS-CR: a U-Net that takes a cloudy Sentinel-2 image plus Sentinel-1 radar and predicts the clear image.
 
 - `overview.md`: plain-language explanation of the data, s2cloudless, model size and losses
-- `TEAM.md`: who does what, interfaces between parts, order of work
 - `data.md`: data model (files, scaling, validity, split)
-- `TODO.md`: architecture and data decisions
 - `evaluation.md`: metrics, per-image CSVs and summary written by `evaluate.py`
-- [`results.md`](results.md) — Run 1 results and the plan for report data and plots
+- `results/run1/`: run 1 settings, training log, test CSVs and report tables
 - `config.py`: shared constants
 
 ## Setup
@@ -45,13 +43,6 @@ uv run pytest                                         # tests on fake data, no d
 - `--allow-partial` accepts a subset (slices, tests).
 - Watch the first few minutes for speed and `htop` for memory (about 0.5 GB per worker).
 
-A matched real slice for local checks (the original `data/slice` is unpaired):
-
-```bash
-uv run python scripts/prepare_slice.py --root <raw> --out data/matched-slice --samples 64 --scenes 4
-uv run python scripts/check_slice.py data/matched-slice
-```
-
 Keep the raw data and `<derived>` on the cloud volume, and download/extract one archive at a time (`download.sh` does this).
 
 ```python
@@ -81,6 +72,15 @@ uv run python evaluate.py --index <derived>/index.csv --list-splits
 uv run python evaluate.py --root <raw> --index <derived>/index.csv --split test --out results/baseline
 uv run python evaluate.py --root <raw> --index <derived>/index.csv --split test --out results/run1 \
     --checkpoint <run>/best.pt --tta
+```
+
+## Results
+
+Run 1 (epoch 17, chosen on validation PSNR) scores **29.25 dB PSNR** on the 7,899 test patches with eight-view test-time augmentation; the cloudy input scores 18.14 dB. Published scores, such as DSen2-CR at 27.76 dB, come from other loaders and are reference values only. Full tables: [`results/run1/tables.md`](results/run1/tables.md).
+
+```bash
+uv run python scripts/results.py --run results/run1    # results.json and tables.md from the saved CSVs and log
+uv run python scripts/figures.py --run results/run1    # training.png and psnr_by_coverage.png
 ```
 
 ## Changing dependencies

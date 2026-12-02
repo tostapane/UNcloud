@@ -86,7 +86,7 @@ class UNet(nn.Module):
 
     Parameters are keyword-configurable so small smoke-test variants can be
     constructed without changing the checkpoint interface.  The defaults are
-    the project architecture specified in ``TEAM.md``.
+    the architecture used for run 1 (about 11.4M parameters).
     """
 
     def __init__(

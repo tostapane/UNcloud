@@ -1,4 +1,4 @@
-"""Collect the report numbers for one run into results.json. See results.md.
+"""Collect the report numbers for one run into results.json.
 
     uv run python scripts/results.py --run results/run1
 
@@ -18,7 +18,7 @@ METHODS = {"baseline": "cloudy input", "raw": "raw reconstruction", "faithful": 
 METRICS = ["psnr", "ssim", "mae", "sam"]
 DIAGNOSTICS = ["mae_cloudy_px", "mae_clear_px", "ndvi_mae"]
 BENCHMARK_URL = "https://patricktum.github.io/cloud_removal/sen12mscr/"
-# (method, MAE, SAM, PSNR, SSIM) from the benchmark page, copied in results.md
+# (method, MAE, SAM, PSNR, SSIM) copied from the benchmark page
 PUBLISHED = [
     ("McGAN (Enomoto et al., 2017)", 0.048, 15.676, 25.14, 0.744),
     ("SAR-Opt-cGAN (Grohnfeldt et al., 2018)", 0.043, 15.494, 25.59, 0.764),
