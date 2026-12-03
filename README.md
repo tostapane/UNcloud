@@ -30,6 +30,20 @@ pip install -r requirements.txt
 
 On macOS, s2cloudless needs OpenMP: `brew install libomp`.
 
+## Quick demo (no dataset download)
+
+`demo/` holds the trained model (`best.pt`, 44 MB) and 10 test images, so the model runs on a laptop:
+
+```bash
+uv run python predict.py           # 1-2 minutes on CPU; --fast for one pass per image
+```
+
+For each image, `predictions/` gets a PNG (radar | cloudy photo | our output | real clear photo | predicted cloud map, with PSNR and SSIM), our 13-band output as a GeoTIFF, and `summary.csv` with PSNR, SSIM, MAE and SAM. The scores use the same code as `evaluate.py` and match `results/run1/test/model_per_image.csv`.
+
+The 10 images were picked at random (seed 0) from three of the ten test scenes: winter 108, spring 106 and summer 119. The full archives are 8-49 GB each, and these three scenes come early in theirs, so `scripts/fetch_demo.py` can stream them and keep only the chosen files. With the full dataset, `predict.py --root <raw> --index <derived>/index.csv --n 10` picks 10 random images from the whole test set.
+
+Data: SEN12MS-CR, Ebel et al., "Multisensor Data Fusion for Cloud Removal in Global and All-Season Sentinel-2 Imagery", IEEE TGRS 2020 ([dataset](https://mediatum.ub.tum.de/1554803), CC-BY). Contains Copernicus Sentinel data.
+
 ## Data pipeline
 
 ```bash

@@ -1,9 +1,0 @@
-.venv/
-__pycache__/
-*.pyc
-data/
-checkpoints/
-.cache/
-runs/
-/eval.tar
-/run1.tar
