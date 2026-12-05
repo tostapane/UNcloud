@@ -1,4 +1,4 @@
-"""PyTorch dataset over index.csv (built by scripts/build_index.py). See data.md, "Sample"."""
+"""PyTorch dataset over index.csv (built by scripts/build_index.py)."""
 
 import csv
 from pathlib import Path

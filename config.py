@@ -1,4 +1,4 @@
-"""Constants shared by data, model and evaluation. See data.md."""
+"""Constants shared by data, model and evaluation."""
 
 import json
 from pathlib import Path
